@@ -196,6 +196,8 @@ class Shader:
                 r = np.maximum(src[0], src[1])
             elif base == 'min':
                 r = np.minimum(src[0], src[1])
+            elif base == 'slt':
+                r = (src[0] < src[1]).astype(np.float64)
             elif base == 'abs':
                 r = np.abs(src[0])
             elif base == 'frc':

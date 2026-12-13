@@ -30,6 +30,8 @@ mkdir -p "${root}/build"
   -fasm-blocks \
   -fms-extensions \
   -O2 \
+  -g \
+  -gcodeview \
   -DSPL_VERSION="${version_number}" \
   -msse2 \
   -mfpmath=sse \
@@ -48,6 +50,19 @@ mkdir -p "${root}/build"
   -include "${root}/compat.hpp" \
   "${sources[@]}" \
   "${root}/shared/SafeWrite/SafeWrite.cpp" \
+  -fuse-ld=lld \
+  -Wl,--pdb="${root}/build/SinglePassLighting.pdb" \
+  -Xlinker -Xlink=/pdbaltpath:%_PDB% \
   -Wl,-e,_DllMain@12 \
   -Wl,--start-group -lkernel32 -lmsvcrt -lmingwex -lgcc -luser32 -Wl,--end-group \
   -o "${root}/build/SinglePassLighting.dll"
+
+# Install archive laid out as Data/: installs with a mod manager or by extracting into Data/.
+stage="${root}/build/dist"
+archive="${root}/build/SinglePassLighting.7z"
+rm -rf "${stage}" "${archive}"
+mkdir -p "${stage}/NVSE/plugins" "${stage}/Shaders/Loose"
+cp "${root}/build/SinglePassLighting.dll" "${root}/build/SinglePassLighting.pdb" "${stage}/NVSE/plugins/"
+cp "${root}/shaders/Loose/"* "${stage}/Shaders/Loose/"
+(cd "${stage}" && 7z a -bso0 "${archive}" .)
+echo "built: ${archive}"

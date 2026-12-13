@@ -49,8 +49,9 @@ for file in "${work}"/Loose/*; do
 done
 python3 "${tools}/check.py" "${work}/stocklist" "${work}/list"
 
-# The Lighting30 shadow receivers with the depth flip LOD Flicker Fix (required) makes to ShadowLightShader's
-# (tools/shaders/lodfix.py). After check.py, which compares Loose with stock unchanged.
+# The Lighting30 shadow receivers, with the depth flip LOD Flicker Fix makes to ShadowLightShader's applied when
+# the light projection is reversed, so they work with and without it (tools/shaders/lodfix.py). After check.py,
+# which compares Loose with stock unchanged.
 lodfix=(SM3025.vso SM3026.vso SM3027.vso SM3028.vso)
 mkdir -p "${work}/lodfixlist"
 for name in "${lodfix[@]}"; do

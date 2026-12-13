@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // main.cpp   NVSE entry points and start-up
-// support/   log and settings
+// support/   log and module lookup
 // game/      the engine: addresses, data layouts, calls, hooks
 // lighting/  the plugin's changes, built on game/ (see README.md):
 //   single_pass  lit geometry loads on Lighting30 (one pass with all its lights) instead of ShadowLightShader
@@ -25,7 +25,6 @@
 #include "nvse/PluginAPI.h"
 #include "support/log.hpp"
 #include "support/modules.hpp"
-#include "support/settings.hpp"
 
 
 namespace {
@@ -40,10 +39,6 @@ const char* gPendingMessage = nullptr;
 // first turns single-pass lighting off (gOptimize = 0 leaves every installed hook passing straight to stock).
 // ClarifyShader goes last, since only it converts geometry. The sort skip is a speed-up only.
 void InstallSinglePass() {
-    if (!GetSettings().singlePass) {
-        Log("Single-pass lighting off (bSinglePass=0)\n");
-        return;
-    }
     if (lighting::InstallPassLights() && lighting::InstallLightCap() && lighting::InstallSinglePass()) {
         lighting::InstallSortSkip();
         return;
@@ -82,7 +77,7 @@ void CheckPatches() {
               "\n\nReplaced by: %s",
               replaced.name, owner);
     Log("%s (at 0x%08X)\n", text, replaced.at);
-    if (GetSettings().singlePass && !gPendingMessage)
+    if (!gPendingMessage)
         gPendingMessage = text;
 }
 
@@ -100,16 +95,16 @@ void TurnOffForOtherRenderers() {
 }
 
 // A required NVSE plugin, found by its DLL name: without it, single-pass lighting goes off.
-// - Shader Loader loads the plugin's shaders from Data\Shaders\Loose. Without it the game keeps the stock Lighting30
-//   shaders, which read 3 of the up to 19 lights a pass gets.
-// - LOD Flicker Fix reverses the depth range. The converted surfaces' shadow receivers (SM3025-SM3028.vso) carry the
-//   depth flip it makes to ShadowLightShader's; without it every actor shadow falls on the side facing the light.
+// Shader Loader loads the plugin's shaders from Data\Shaders\Loose. Without it the game keeps the stock Lighting30
+// shaders, which read 3 of the up to 19 lights a pass gets.
+// LOD Flicker Fix is optional: the shadow receivers (SM3025-SM3028.vso) detect its reversed depth per draw
+// (tools/shaders/lodfix.py).
 void RequirePlugin(const char* dll, const char* message) {
     if (GetModuleHandleA(dll))
         return;
     gOptimize = 0;
     Log("%s not loaded: single-pass lighting off\n", dll);
-    if (GetSettings().singlePass && !gPendingMessage) // bSinglePass=0 asked for stock lighting: nothing to warn about
+    if (!gPendingMessage)
         gPendingMessage = message;
 }
 
@@ -121,7 +116,7 @@ void RequireOwnShaders() {
         return;
     gOptimize = 0;
     Log("Data\\Shaders\\Loose\\%s is missing or another mod's: single-pass lighting off\n", foreign);
-    if (GetSettings().singlePass && !gPendingMessage)
+    if (!gPendingMessage)
         gPendingMessage = "Another mod overwrites Single Pass Lighting's shaders, or they are missing. The game uses "
                           "its stock lighting. Load Single Pass Lighting after the other mod; the log names the file.";
 }
@@ -130,8 +125,6 @@ void OnMessage(NVSEMessagingInterface::Message* msg) {
     if (msg->type == NVSEMessagingInterface::kMessage_DeferredInit) { // every plugin has loaded and patched by now
         RequirePlugin("Fallout Shader Loader.dll", "Single Pass Lighting requires Shader Loader, which is not "
                                                    "installed. The game uses its stock lighting.");
-        RequirePlugin("LODFlickerFix.dll", "Single Pass Lighting requires LOD Flicker Fix, which is not installed. "
-                                           "The game uses its stock lighting.");
         RequireOwnShaders();
         TurnOffForOtherRenderers();
         CheckPatches();
@@ -155,7 +148,6 @@ EXTERN_DLL_EXPORT bool NVSEPlugin_Load(NVSEInterface* nvse) {
     Log("%s %u.%u.%u, runtime 0x%08X\n", kPluginName, kPluginVersion / 100, kPluginVersion / 10 % 10,
         kPluginVersion % 10, nvse->runtimeVersion);
     Log("A/B switch gOptimize at 0x%08X\n", reinterpret_cast<uintptr_t>(&gOptimize));
-    LoadSettings();
     InstallSinglePass();
     auto* messaging = static_cast<NVSEMessagingInterface*>(nvse->QueryInterface(kInterface_Messaging));
     if (!messaging || !messaging->RegisterListener(nvse->GetPluginHandle(), "NVSE", OnMessage))

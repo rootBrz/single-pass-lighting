@@ -25,16 +25,15 @@ Distant terrain and object LOD, alpha-blended geometry and GPUs without Shader M
 
 ## Install
 
-Requires [Shader Loader](https://www.nexusmods.com/newvegas/mods/87814) and
+Requires [Shader Loader](https://www.nexusmods.com/newvegas/mods/87814). Works with or without
 [LOD Flicker Fix](https://www.nexusmods.com/newvegas/mods/91705).
 
-Install the archive from [Releases](../../releases) with a mod manager, or extract it into `Data/`. Set
-`bSinglePass=0` in `NVSE/plugins/SinglePassLighting.ini` to keep stock lighting.
+Install the archive from [Releases](../../releases) with a mod manager, or extract it into `Data/`.
 
 ## Compatibility
 
-- **Required:** Shader Loader and LOD Flicker Fix. Load this mod after LOD Flicker Fix: both ship `SM30xx`
-  shaders.
+- **Required:** Shader Loader.
+- **LOD Flicker Fix:** optional. With it, load this mod after LOD Flicker Fix: both ship `SM30xx` shaders.
 - **Not compatible:** New Vegas Reloaded and its forks, such as
   [Vegas Shaders](https://www.nexusmods.com/newvegas/mods/100538) and [NVGX](https://github.com/Jyggalag999/NVGX).
   They relight `ShadowLightShader`, which this plugin moves geometry off. The plugin detects them and turns itself
@@ -48,14 +47,15 @@ When single-pass lighting turns off, the plugin shows why in a message box at th
 
 ## Build
 
-- `./build.sh` builds `build/SinglePassLighting.dll` with clang and a MinGW sysroot.
+- `./build.sh` builds `build/SinglePassLighting.dll` and its `.pdb` (for crash logs) with clang, lld and a MinGW
+  sysroot, then packs them with `shaders/Loose` into `build/SinglePassLighting.7z`, ready to install (needs `7z`).
 - `shaders/build.sh <shaderpackage017.sdp> <32-bit d3dcompiler_43.dll>` rebuilds the shaders into
   `shaders/Loose`. It needs wine, `i686-w64-mingw32-gcc` and python3 with numpy. The scripts in
   `tools/shaders/` convert the stock shaders and check, in an emulator, that the output matches stock.
 - `tests/*.sh` run the header-only parts of `src/` against fake game objects under wine.
 
 Source layout: `src/game/` wraps the engine (addresses, layouts, hooks), `src/lighting/` holds the plugin's
-changes, `src/support/` the log and settings, and `src/main.cpp` the NVSE entry point.
+changes, `src/support/` the log and module lookup, and `src/main.cpp` the NVSE entry point.
 
 ## Credits
 

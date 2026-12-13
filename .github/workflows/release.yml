@@ -42,15 +42,9 @@ jobs:
       - name: Install toolchain
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld g++-mingw-w64-i686 p7zip-full
 
-      # Archive laid out as Data/: installs with a mod manager or by extracting into Data/.
+      # build.sh also packs build/SinglePassLighting.7z, laid out as Data/.
       - name: Build and package
-        run: |
-          ./build.sh
-          stage=build/dist
-          mkdir -p "$stage/NVSE/plugins" "$stage/Shaders/Loose"
-          cp build/SinglePassLighting.dll SinglePassLighting.ini "$stage/NVSE/plugins/"
-          cp shaders/Loose/* "$stage/Shaders/Loose/"
-          (cd "$stage" && 7z a -bso0 ../SinglePassLighting.7z .)
+        run: ./build.sh
 
       - uses: actions/upload-artifact@v4
         with:

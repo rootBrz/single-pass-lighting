@@ -3,6 +3,13 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.1
+
+- LOD Flicker Fix is no longer required: actor shadows on converted surfaces follow its reversed depth when it is
+  installed and stock depth when it is not.
+- Ships `SinglePassLighting.pdb` next to the DLL, so crash logs name the plugin's functions.
+- Removed `SinglePassLighting.ini`: disable the mod in your mod manager to keep stock lighting.
+
 ## 1.0
 
 First public release.
