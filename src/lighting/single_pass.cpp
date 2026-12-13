@@ -1,0 +1,59 @@
+// BSShaderManager::PrepareGeometry (0x00B579E0) calls the shader property's ClarifyShader once per geometry at
+// load and attaches the property it returns. BSShaderPPLightingProperty::ClarifyShader (0x00B68880) returns a
+// Lighting30ShaderProperty only for parallax-occlusion and hair geometry, and for alpha or decal geometry with
+// bloom; all other lit geometry stays on ShadowLightShader (shader index 1), which draws a pass per group of up
+// to three lights plus separate ambient and specular passes. The hook converts that geometry too, built the way
+// stock builds one.
+#include "lighting/single_pass.hpp"
+
+#include "game/shaders.hpp"
+#include "lighting/switch.hpp"
+#include "support/log.hpp"
+
+namespace lighting {
+
+namespace {
+
+// Not converted: other property classes and shader indices, GPUs without 3.0 lighting, terrain and object LOD
+// (object LOD meshes break on Lighting30: mountains turn black and white), the other stock-only flag, and
+// alpha-blended geometry (stock converts those only with bloom).
+bool ShouldConvert(void* property, void* geometry, int allow30Shaders) {
+    // gOptimize = 0 loads new geometry with stock lighting; loaded geometry keeps its shader, since its vertex
+    // buffer is packed for that shader's declaration.
+    if (!gOptimize || !geometry || !allow30Shaders)
+        return false;
+    if (!game::IsPPLightingProperty(property) || !game::Supports30Lighting() ||
+        game::ShaderIndex(property) != game::kShadowLightShader)
+        return false;
+    if (game::IsLod(property) || game::HasStockOnlyFlag(property))
+        return false;
+    return !game::IsAlphaBlended(geometry);
+}
+
+void* __fastcall ClarifyShader(void* property, void*, void* geometry, int forceShader, int allow30Shaders) {
+    const uint32_t markBefore = game::KeptOnStockMark(property);
+    void* result = game::StockClarifyShader(property, geometry, forceShader, allow30Shaders);
+    if (result || !ShouldConvert(property, geometry, allow30Shaders))
+        return result;
+    void* memory = game::AllocateLighting30Property();
+    if (!memory)
+        return result;
+    // Decals are converted too: left on ShadowLightShader they are lit differently from the converted surface
+    // under them, and each decal shows as a block. Stock marks the decals and alpha geometry it keeps; its own
+    // Lighting30 path for them (bloom on) returns before that, so undo the mark.
+    game::SetKeptOnStockMark(property, markBefore);
+    return game::ConstructLighting30Property(memory, property);
+}
+
+} // namespace
+
+bool InstallSinglePass() {
+    if (!game::HookClarifyShader(ClarifyShader)) {
+        Log("Skipped single-pass lighting: ClarifyShader entry already changed\n");
+        return false;
+    }
+    Log("Single-pass lighting: BSShaderPPLightingProperty::ClarifyShader hooked\n");
+    return true;
+}
+
+} // namespace lighting

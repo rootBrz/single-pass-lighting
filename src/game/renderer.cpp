@@ -1,0 +1,18 @@
+#include "game/renderer.hpp"
+
+#include "game/addresses.hpp"
+#include "game/memory.hpp"
+
+namespace game {
+
+bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights) {
+    const auto* renderer = ReadAt<const uint8_t*>(addr::kRenderer);
+    const auto* scene = ReadAt<const uint8_t*>(addr::kShadowSceneNode);
+    if (!renderer || !scene)
+        return false;
+    frame = Read<uint32_t>(renderer, 0x204);
+    lights = Read<const uint8_t*>(scene, 0xB4);
+    return true;
+}
+
+} // namespace game

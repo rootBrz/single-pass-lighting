@@ -1,0 +1,37 @@
+// Fallout NV 1.4.0.525 addresses. Only game/*.cpp include this.
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <cstdint>
+
+namespace addr {
+
+// Globals
+constexpr uintptr_t kRenderer = 0x011F9508;          // NiDX9Renderer*, frame counter at +0x204
+constexpr uintptr_t kShadowSceneNode = 0x011F91C8;   // ShadowSceneNode*, light list head at +0xB4
+constexpr uintptr_t kLighting30Capable = 0x011F94A6; // bool: the GPU supports 3.0 lighting
+constexpr uintptr_t kLightCap = 0x011AE60C;          // lights per Lighting30 pass, read per draw (0x00BBC21B)
+
+// Functions
+constexpr uintptr_t kGameAllocate = 0x00AA13E0;        // void* __cdecl (size)
+constexpr uintptr_t kLighting30Construct = 0x00BB4540; // __thiscall (BSShaderPPLightingProperty*)
+constexpr uintptr_t kGetGeometryProperty = 0x00A59D30; // NiProperty* __thiscall NiAVObject (type)
+constexpr uintptr_t kCreateMessageMenu = 0x00703E80;   // bool __cdecl Interface::CreateMessageMenu(text, ...)
+
+// BSShaderPPLightingProperty::ClarifyShader, vtable slot 44
+constexpr uintptr_t kPPLightingVtable = 0x010AE0D0;
+constexpr uintptr_t kClarifyShaderEntry = 0x010AE180;
+constexpr uintptr_t kClarifyShader = 0x00B68880;
+
+// Lighting30ShaderProperty::GetRenderPasses, vtable slot 40
+constexpr uintptr_t kL30GetRenderPassesEntry = 0x010B99B0;
+constexpr uintptr_t kL30GetRenderPasses = 0x00BB4740;
+
+// SortShadowSceneLights, called from Lighting30 GetRenderPasses: thiscall (property, NiBound*), ret 4
+constexpr uintptr_t kL30SortLightsCall = 0x00BB4F0E;
+constexpr uintptr_t kSortShadowSceneLights = 0x00B70390;
+
+// Lighting30Shader's constructor: mov dword ptr [kLightCap], 5
+constexpr uintptr_t kLightCapImmediate = 0x00BBC97A;
+
+} // namespace addr

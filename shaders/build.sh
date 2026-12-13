@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Builds the 19-light Lighting30 shaders into shaders/Loose (install as Data/Shaders/Loose, loaded by Shader
+# Loader; committed, since the release workflow has no game files to build them from) and checks them against the shipped ones with tools/shaders/check.py.
+# Usage: shaders/build.sh <Data/Shaders/shaderpackage017.sdp> <d3dcompiler_43.dll (native, 32-bit)>
+# Needs wine, i686-w64-mingw32-gcc and python3 with numpy.
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+package="$1"
+compiler_dll="$2"
+tools="${root}/tools/shaders"
+work="${root}/build/shaders"
+rm -rf "${work}"
+mkdir -p "${work}/stock" "${work}/list" "${work}/stocklist" "${work}/Loose"
+
+i686-w64-mingw32-gcc -O1 "${tools}/dis.c" -o "${work}/dis.exe"
+i686-w64-mingw32-gcc -O1 "${tools}/asm.c" -o "${work}/asm.exe"
+i686-w64-mingw32-gcc -O2 "${tools}/compile.c" -o "${work}/compile.exe"
+cp "${compiler_dll}" "${work}/d3dcompiler_43.dll"
+python3 "${tools}/extract_sdp.py" "${package}" "${work}/stock"
+
+export WINEDEBUG=-all
+# dis.exe/asm.exe run on wine's built-in d3dcompiler (its listings print full positional swizzles, which conv.py
+# and emu.py read); only the HLSL compiler needs Microsoft's native one.
+run() { (cd "${work}" && wine "$@" 2>/dev/null | tr -d '\r'); }
+
+# Rebuilt with the light loop: the shaders of the main Lighting30 passes the game uses.
+rebuilt=("SM3000 " "SM3001 SPECULAR" "SM3011 SPECULAR GLOW" "SM3003 HAIR")
+# Converted to 3.0 as they are: they share Lighting30 passes with a rebuilt shader, and D3D9 pairs ps_3_0
+# only with vs_3_0 (found from the pass table at 0x01200EDC, pass types 0x17F-0x1C7).
+converted=(SM3002.pso SM3004.pso SM3006.pso SM3008.pso SM3009.pso SM3010.pso SM3037.pso
+           SM3000.vso SM3002.vso SM3003.vso SM3005.vso)
+
+cp "${root}/shaders/lighting30.hlsl" "${work}/lighting30.hlsl"
+for entry in "${rebuilt[@]}"; do
+  read -r name defines <<<"${entry}"
+  # shellcheck disable=SC2086
+  (cd "${work}" && WINEDLLOVERRIDES=d3dcompiler_43=n wine ./compile.exe lighting30.hlsl main ps_3_0 "Loose/${name}.pso" ${defines})
+  run ./dis.exe "stock/${name}.pso" >"${work}/stocklist/${name}.pso.asm"
+done
+for name in "${converted[@]}"; do
+  run ./dis.exe "stock/${name}" >"${work}/stocklist/${name}.asm"
+  python3 "${tools}/conv.py" "${work}/stocklist/${name}.asm" "${work}/${name}.3.asm" --sm3
+  run ./asm.exe "${name}.3.asm" "Loose/${name}"
+  [ -s "${work}/Loose/${name}" ] || { echo "assembling ${name} failed" >&2; exit 1; }
+done
+for file in "${work}"/Loose/*; do
+  run ./dis.exe "Loose/$(basename "${file}")" >"${work}/list/$(basename "${file}").asm"
+done
+python3 "${tools}/check.py" "${work}/stocklist" "${work}/list"
+
+# The Lighting30 shadow receivers with the depth flip LOD Flicker Fix (required) makes to ShadowLightShader's
+# (tools/shaders/lodfix.py). After check.py, which compares Loose with stock unchanged.
+lodfix=(SM3025.vso SM3026.vso SM3027.vso SM3028.vso)
+mkdir -p "${work}/lodfixlist"
+for name in "${lodfix[@]}"; do
+  run ./dis.exe "stock/${name}" >"${work}/stocklist/${name}.asm"
+  python3 "${tools}/lodfix.py" patch "${work}/stocklist/${name}.asm" "${work}/${name}.lodfix.asm"
+  run ./asm.exe "${name}.lodfix.asm" "Loose/${name}"
+  [ -s "${work}/Loose/${name}" ] || { echo "assembling ${name} failed" >&2; exit 1; }
+  run ./dis.exe "Loose/${name}" >"${work}/lodfixlist/${name}.asm"
+done
+python3 "${tools}/lodfix.py" check "${work}/stocklist" "${work}/lodfixlist"
+# Marks every shader as this plugin's, so it can tell when another mod's replaces one (tools/shaders/mark.py).
+python3 "${tools}/mark.py" "${work}"/Loose/*
+rm -rf "${root}/shaders/Loose"
+cp -r "${work}/Loose" "${root}/shaders/Loose"
+echo "built: ${root}/shaders/Loose"
