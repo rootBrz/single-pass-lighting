@@ -51,10 +51,16 @@ constexpr uint32_t kStockLightCap = 5;
 bool PatchLightCap(uint32_t lights);
 void SetLightCap(uint32_t lights);
 
+// Pixel c3 (alpha scale, alpha test reference, fog darken and brighten weights): stock uploads it only while a
+// geometry fades and on the draw after, and leaves whatever the last shader wrote there otherwise. Uploads it on
+// every Lighting30 draw.
+bool PatchMaterialAlphaUpload();
+
 // --- Patch check ---
 // A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
-// call's target (code is true; 0 if the call is gone), or the cap constant. essential: converted geometry needs it
-// (the Lighting30 GetRenderPasses entry, the light cap); the others only cost conversion or speed when lost.
+// call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
+// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload); the others only cost conversion or speed
+// when lost.
 struct ReplacedPatch {
     const char* name;
     uintptr_t at;

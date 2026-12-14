@@ -48,6 +48,13 @@ void* __fastcall ClarifyShader(void* property, void*, void* geometry, int forceS
 } // namespace
 
 bool InstallSinglePass() {
+    // Stock drew few Lighting30 geometries, so pixel c3 mostly still held the last Lighting30 value. Converted
+    // geometry draws between ShadowLightShader and other shaders, which use c3 for a light colour: left in place,
+    // its fog weights darken surfaces and its alpha values cut holes, varying with draw order (view angle).
+    if (!game::PatchMaterialAlphaUpload()) {
+        Log("Skipped single-pass lighting: Lighting30 c3 upload code already changed\n");
+        return false;
+    }
     if (!game::HookClarifyShader(ClarifyShader)) {
         Log("Skipped single-pass lighting: ClarifyShader entry already changed\n");
         return false;

@@ -5,6 +5,9 @@ the GitHub release notes and fails if it is missing.
 
 ## 1.1
 
+- Fixed converted surfaces turning dark or overbright at some view angles (roads and rocks near Goodsprings,
+  animated tents and marquees): Lighting30 kept another shader's alpha and fog constant between draws. It is now
+  set on every draw.
 - LOD Flicker Fix is no longer required: actor shadows on converted surfaces follow its reversed depth when it is
   installed and stock depth when it is not.
 - Ships `SinglePassLighting.pdb` next to the DLL, so crash logs name the plugin's functions.

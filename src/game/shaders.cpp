@@ -28,7 +28,7 @@ struct Patch {
     PatchKind kind;
     bool essential;
 };
-Patch gPatches[4];
+Patch gPatches[5];
 uint32_t gPatchCount;
 
 void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
@@ -128,6 +128,16 @@ bool PatchLightCap(uint32_t lights) {
     HookUtils::SafeWrite32(addr::kLightCapImmediate, lights);
     HookUtils::SafeWrite32(addr::kLightCap, lights);
     Remember("Lighting30 light cap", addr::kLightCapImmediate, lights, PatchKind::kValue, true);
+    return true;
+}
+
+bool PatchMaterialAlphaUpload() {
+    constexpr uint16_t kJnzUpload = 0x1375; // jnz +0x13, to the upload
+    if (ReadAt<uint16_t>(addr::kMaterialAlphaUploadJump) != kJnzUpload)
+        return false;
+    HookUtils::SafeWrite8(addr::kMaterialAlphaUploadJump, 0xEB); // jmp: always upload
+    Remember("Lighting30 material alpha upload", addr::kMaterialAlphaUploadJump,
+             ReadAt<uintptr_t>(addr::kMaterialAlphaUploadJump), PatchKind::kValue, true);
     return true;
 }
 

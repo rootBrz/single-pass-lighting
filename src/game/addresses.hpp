@@ -34,4 +34,8 @@ constexpr uintptr_t kSortShadowSceneLights = 0x00B70390;
 // Lighting30Shader's constructor: mov dword ptr [kLightCap], 5
 constexpr uintptr_t kLightCapImmediate = 0x00BBC97A;
 
+// Lighting30Shader::SetupGeometryConstants_MaterialAlpha (0x00BBE9C0): jnz that uploads pixel c3 only while a
+// geometry fades and on the draw after
+constexpr uintptr_t kMaterialAlphaUploadJump = 0x00BBEC9F;
+
 } // namespace addr
