@@ -21,6 +21,23 @@ REBUILT = ['SM3000.pso', 'SM3001.pso', 'SM3003.pso', 'SM3011.pso']
 rng = np.random.default_rng(7)
 
 
+_NO_OPERANDS = {'else', 'endif', 'endrep', 'endloop', 'break', 'ret', 'nop'}
+
+
+def listing(path):
+    """A dis.exe listing as emu.py reads it. Newer Wine indents blocks, prints relative constants as c52[a0.y] and
+    can print stray bytes after the code."""
+    lines = []
+    for l in open(path, errors='replace').read().splitlines():
+        l = l.strip()
+        if not l or l.startswith('====') or not (l.isascii() and l.isprintable()) or not l[0].isalpha():
+            continue
+        if ' ' not in l and l not in _NO_OPERANDS and not re.fullmatch(r'[vp]s_\d_\w+', l):
+            continue
+        lines.append(re.sub(r'\bc(\d+)\[a0?\.([xyzw])\]', r'c[a0.\2 + \1]', l))
+    return '\n'.join(lines) + '\n'
+
+
 def texture(sampler, coord):
     # Smooth stand-in texture so tiny coordinate differences give tiny colour differences.
     u, v = coord[:, 0:1], coord[:, 1:2]
@@ -92,8 +109,8 @@ def main(stock_dir, new_dir):
     failures = []
     names = sorted(f[:-4] for f in os.listdir(new_dir) if f.endswith('.asm'))
     for name in names:
-        stock = Shader(open(os.path.join(stock_dir, name + '.asm'), errors='replace').read())
-        new = Shader(open(os.path.join(new_dir, name + '.asm'), errors='replace').read())
+        stock = Shader(listing(os.path.join(stock_dir, name + '.asm')))
+        new = Shader(listing(os.path.join(new_dir, name + '.asm')))
         rebuilt = name in REBUILT
         counts = range(0, 4) if rebuilt else [3]
         for lights in counts:
@@ -105,7 +122,7 @@ def main(stock_dir, new_dir):
                 err = compare('%s lights=%d' % (name, lights), stock, new, c, ins, 2e-4 if rebuilt else 1e-9, vertex)
                 if not err and vertex:
                     # Stock fog with its clip z row replaced by the w row (dp4 o0.w, cN) is the fog from w.
-                    row = int(re.search(r'^dp4 o0\.w, c(\d+)', open(os.path.join(new_dir, name + '.asm')).read(),
+                    row = int(re.search(r'^dp4 o0\.w, c(\d+)', listing(os.path.join(new_dir, name + '.asm')),
                                         re.M).group(1))
                     from_w = c.copy()
                     from_w[row - 1] = c[row]

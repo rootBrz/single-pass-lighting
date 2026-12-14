@@ -9,14 +9,19 @@ ShadowSceneLight::MTRenderFrustumDepthMap, 0x00B9F780). It ships stock ShadowLig
 Without those, a converted surface takes an actor's shadow on the side facing the light; with them and without
 LOD Flicker Fix, the same happens the other way round.
 
-The patched shaders choose per draw. The light view is a proper rotation with x = right, y = up, z = direction, so
-x cross y = -z in world space, and dot(cross(c8.xyz, c9.xyz), c10.xyz) = -P11 * P22 * P33 * det(world rotation).
-LOD Flicker Fix changes only P33 and P43: the dot is negative with stock depth and positive with reversed depth.
-shortcut: geometry with a mirroring world rotation (det < 0) gets the other choice; Gamebryo rotations are proper.
+The patched shaders choose per draw. A view is a proper rotation with x = right, y = up, z = direction, so
+x cross y = -z in world space. For the light (orthographic):
+  dot(cross(c8.xyz, c9.xyz), c10.xyz) = -P11 * P22 * P33 * det(world rotation).
+LOD Flicker Fix changes only P33 and P43. The world rotation's sign comes out of the camera rows the shader puts in
+oPos (c0-c3, or c20-c23 when skinned; perspective, w row = view depth, which LOD Flicker Fix leaves alone):
+  dot(cross(x row.xyz, y row.xyz), w row.xyz) = -P11 * P22 * det(world rotation).
+Their product times -1 is negative with stock depth and positive with reversed depth, for mirrored geometry too.
+Skinned receivers get world space positions and no world in either matrix, so bone mirroring drops out as well.
 
 lodfix.py patch <stock listing> <out asm>
 lodfix.py check <stock listing dir> <patched listing dir>   (emu.py: stock outputs with a stock light projection,
-                                                           LOD Flicker Fix's two changes with a reversed one)
+                                                           LOD Flicker Fix's two changes with a reversed one, for
+                                                           proper and mirrored worlds)
 """
 import os
 import re
@@ -40,7 +45,10 @@ def clean(text):
 def patch(text):
     lines = clean(text)
     top = max(int(r) for r in re.findall(r'\br(\d+)', '\n'.join(lines)))
-    s, t = 'r%d' % (top + 1), 'r%d' % (top + 2)  # s.x: 1 with reversed depth, s.y: +1 stock, -1 reversed
+    s, t, u = ('r%d' % (top + k) for k in (1, 2, 3))  # s.x: 1 with reversed depth, s.y: +1 stock, -1 reversed
+    camera = dict(re.findall(r'^dp4 oPos\.([xyzw]), (c\d+), ', '\n'.join(lines), re.M))
+    if sorted(camera) != list('wxyz'):
+        raise SystemExit('unexpected receiver shader: oPos rows %s' % camera)
     out, done = [], []
     for l in lines:
         z = re.fullmatch(r'dp4 oT1\.z, (c\d+), (\w+)', l)
@@ -56,6 +64,11 @@ def patch(text):
                     'mul %s.xyz, c8.zxyw, %s.yzxw' % (s, t),
                     'mad %s.xyz, c8.yzxw, %s.zxyw, -%s' % (s, t, s),  # cross(c8, c9)
                     'dp3 %s.x, %s, c10' % (s, s),
+                    'mov %s.xyz, %s' % (t, camera['y']),
+                    'mul %s.xyz, %s.zxyw, %s.yzxw' % (u, camera['x'], t),
+                    'mad %s.xyz, %s.yzxw, %s.zxyw, -%s' % (u, camera['x'], t, u),  # cross(camera x, camera y)
+                    'dp3 %s.x, %s, %s' % (u, u, camera['w']),
+                    'mul %s.x, %s.x, -%s.x' % (s, s, u),  # the world rotation's sign cancels
                     'slt %s.y, %s.x, -%s.x' % (s, s, s),
                     'slt %s.x, -%s.x, %s.x' % (s, s, s),
                     'add %s.y, %s.y, -%s.x' % (s, s, s),
@@ -89,21 +102,34 @@ def rotation(rng):
     return q * np.sign(np.linalg.det(q))
 
 
-def light_rows(rng, reversed_depth):
-    """c8-c11 as the engine builds them: world, then the light's view, then its orthographic projection."""
+def view(rng):
+    camera = rotation(rng)  # columns: direction, up, right
+    v = np.eye(4)
+    v[:3, :3] = camera[:, [2, 1, 0]].T
+    v[:3, 3] = -v[:3, :3] @ rng.uniform(-500, 500, 3)
+    return v
+
+
+def matrices(rng, reversed_depth, mirrored):
+    """(c8-c11, camera rows) as the engine builds them: world, then the light's view and orthographic projection, or
+    the camera's view and perspective projection. LOD Flicker Fix reverses both depths (z row -> w row - z row)."""
     world = np.eye(4)
     world[:3, :3] = rotation(rng) * rng.uniform(0.5, 2)
+    if mirrored:
+        flip = np.ones(3)
+        flip[rng.integers(3)] = -1
+        world[:3, :3] = world[:3, :3] @ np.diag(flip)  # det < 0
     world[:3, 3] = rng.uniform(-500, 500, 3)
-    camera = rotation(rng)  # columns: direction, up, right
-    view = np.eye(4)
-    view[:3, :3] = camera[:, [2, 1, 0]].T
-    view[:3, 3] = -view[:3, :3] @ rng.uniform(-500, 500, 3)
     size, near, far = rng.uniform(20, 256), 1.0, rng.uniform(300, 4000)
-    proj = np.diag([1 / size, 1 / size, 1 / (far - near), 1.0])
-    proj[2, 3] = -near / (far - near)
-    if reversed_depth:  # LOD Flicker Fix: depth 1 - z
-        proj[2, 2], proj[2, 3] = -proj[2, 2], 1 - proj[2, 3]
-    return proj @ view @ world
+    light = np.diag([1 / size, 1 / size, 1 / (far - near), 1.0])
+    light[2, 3] = -near / (far - near)
+    near, far, zoom = rng.uniform(5, 15), rng.uniform(1e4, 3e5), rng.uniform(0.5, 3)
+    camera = np.zeros((4, 4))
+    camera[0, 0], camera[1, 1] = zoom, zoom * rng.uniform(1.3, 1.8)
+    camera[2, 2], camera[2, 3], camera[3, 2] = far / (far - near), -near * far / (far - near), 1
+    for p in (light, camera) if reversed_depth else ():
+        p[2] = p[3] - p[2]
+    return light @ view(rng) @ world, camera @ view(rng) @ world
 
 
 def check(stock_dir, new_dir):
@@ -112,10 +138,12 @@ def check(stock_dir, new_dir):
     failures = []
     for name in SHADERS:
         stock, new = (Shader(listing(os.path.join(d, name + '.asm'))) for d in (stock_dir, new_dir))
-        for trial in range(6):
-            reversed_depth = trial % 2 == 1
+        rows = dict(re.findall(r'^dp4 oPos\.([xyzw]), c(\d+), ', listing(os.path.join(stock_dir, name + '.asm')), re.M))
+        camera_rows = [int(rows[k]) for k in 'xyzw']
+        for trial in range(8):
+            reversed_depth, mirrored = trial % 2 == 1, trial % 4 >= 2
             c = rng.uniform(-1, 1, size=(256, 4))
-            c[8:12] = light_rows(rng, reversed_depth)
+            c[8:12], c[camera_rows] = matrices(rng, reversed_depth, mirrored)
             ins = {}
             for sem in stock.inputs.values():
                 if sem.startswith('blendindices'):
@@ -136,10 +164,10 @@ def check(stock_dir, new_dir):
                 expect['texcoord2'][:, 3] = stock.run(ins, flipped, None, n)[0]['texcoord2'][:, 3]
             bad = [sem for sem in expect if sem not in b or not np.allclose(expect[sem], b[sem], rtol=1e-6, atol=1e-6)]
             if bad:
-                failures.append('%s (%s depth): %s differ' % (name, 'reversed' if reversed_depth else 'stock',
-                                                              ', '.join(bad)))
+                failures.append('%s (%s depth, %s world): %s differ' % (
+                    name, 'reversed' if reversed_depth else 'stock', 'mirrored' if mirrored else 'proper', ', '.join(bad)))
                 break
-        print('%-12s stock and reversed depth' % name, flush=True)
+        print('%-12s stock and reversed depth, proper and mirrored world' % name, flush=True)
     for f in failures:
         print('FAIL', f)
     print('PASS' if not failures else '%d failures' % len(failures))
