@@ -29,7 +29,9 @@ inline float NiLightDimmer(const uint8_t* niLight) { return Read<float>(niLight,
 inline float NiLightDiffuse(const uint8_t* niLight, int channel) { return Read<float>(niLight, 0xD4 + 4 * channel); }
 inline float NiLightRadius(const uint8_t* niLight) { return Read<float>(niLight, 0xE0); }
 
-// Geometry: +0x20 world NiBound* (centre, radius), +0xA8 shader property.
+// Geometry: +0x8 name, +0x20 world NiBound* (centre, radius), +0xA8 shader property, +0xBC skin instance.
+inline const char* GeometryName(const uint8_t* geometry) { return Read<const char*>(geometry, 8); }
+inline bool GeometryIsSkinned(const uint8_t* geometry) { return Read<const void*>(geometry, 0xBC) != nullptr; }
 inline const float* GeometryWorldBound(const uint8_t* geometry) { return Read<const float*>(geometry, 0x20); }
 inline uint8_t* GeometryShaderProperty(const uint8_t* geometry) { return Read<uint8_t*>(geometry, 0xA8); }
 

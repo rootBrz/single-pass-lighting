@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Usage: build.sh [debug]. debug adds the debug view (src/lighting/debug_view.hpp) and names the archive -debug.
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cxx="${CXX:-clang++}"
@@ -19,6 +20,16 @@ version="$(tr -d '[:space:]' <"${root}/VERSION")"
 [[ "${version}" =~ ^([0-9]+)\.([0-9])(\.([0-9]))?$ ]] || { echo "VERSION '${version}' is not major.minor[.patch]" >&2; exit 1; }
 version_number=$((BASH_REMATCH[1] * 100 + BASH_REMATCH[2] * 10 + ${BASH_REMATCH[4]:-0}))
 
+debug_flags=()
+suffix=""
+if [[ "${1:-}" == debug ]]; then
+  debug_flags=(-DSPL_DEBUG)
+  suffix="-debug"
+elif [[ $# -gt 0 ]]; then
+  echo "usage: build.sh [debug]" >&2
+  exit 1
+fi
+
 mapfile -t sources < <(find "${root}/src" -name '*.cpp' | sort)
 
 mkdir -p "${root}/build"
@@ -33,6 +44,7 @@ mkdir -p "${root}/build"
   -g \
   -gcodeview \
   -DSPL_VERSION="${version_number}" \
+  "${debug_flags[@]}" \
   -msse2 \
   -mfpmath=sse \
   -ffp-contract=off \
@@ -59,7 +71,7 @@ mkdir -p "${root}/build"
 
 # Install archive laid out as Data/: installs with a mod manager or by extracting into Data/.
 stage="${root}/build/dist"
-archive="${root}/build/SinglePassLighting.7z"
+archive="${root}/build/SinglePassLighting${suffix}.7z"
 rm -rf "${stage}" "${archive}"
 mkdir -p "${stage}/NVSE/plugins" "${stage}/Shaders/Loose"
 cp "${root}/build/SinglePassLighting.dll" "${root}/build/SinglePassLighting.pdb" "${stage}/NVSE/plugins/"

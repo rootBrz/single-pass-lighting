@@ -61,6 +61,16 @@ bool InstallSinglePass() {
         Log("Skipped single-pass lighting: Lighting30 fog mode code already changed\n");
         return false;
     }
+    // Converted skinned meshes with vertex colours turn black out of specular range (MisterHandy:0); the same
+    // declaration mistakes in the shadow passes.
+    if (!game::PatchSkinnedColorDeclaration()) {
+        Log("Skipped single-pass lighting: Lighting30 skinned vertex colour declaration code already changed\n");
+        return false;
+    }
+    if (!game::PatchShadowCasterColorTest()) {
+        Log("Skipped single-pass lighting: Lighting30 shadow caster colour test already changed\n");
+        return false;
+    }
     if (!game::HookClarifyShader(ClarifyShader)) {
         Log("Skipped single-pass lighting: ClarifyShader entry already changed\n");
         return false;

@@ -1,4 +1,4 @@
-// The renderer's frame counter and the scene's light list.
+// The renderer: frame counter, scene lights, D3D device, the pass being drawn and the camera.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
@@ -9,5 +9,9 @@ namespace game {
 // The renderer's frame counter and the head of ShadowSceneNode's light list (node +0 next, +8 ShadowSceneLight*);
 // false before the renderer and the scene exist.
 bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights);
+
+void* D3DDevice();               // the renderer's IDirect3DDevice9, null before the renderer exists
+const uint8_t* CurrentPass();    // the render pass being drawn (scene.hpp), or the last one drawn
+const float* EyePosition();      // camera world position: x, y, z
 
 } // namespace game

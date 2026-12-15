@@ -12,10 +12,12 @@
 //   sort_skip    the engine's O(n^2) light list sort is skipped when every light fits a pass
 //   light_cap    a Lighting30 pass holds up to 20 lights instead of 5
 //   switch       gOptimize, the A/B switch
+//   debug_view   debug build with a debug file present: hotkeys to recolour Lighting30 draws and log a frame's draws
 
 #include "game/addresses.hpp"
 #include "game/interface.hpp"
 #include "game/shaders.hpp"
+#include "lighting/debug_view.hpp"
 #include "lighting/light_cap.hpp"
 #include "lighting/pass_lights.hpp"
 #include "lighting/shader_files.hpp"
@@ -128,8 +130,9 @@ void OnMessage(NVSEMessagingInterface::Message* msg) {
         RequireOwnShaders();
         TurnOffForOtherRenderers();
         CheckPatches();
-    } else if (msg->type == NVSEMessagingInterface::kMessage_MainGameLoop && gPendingMessage) {
-        if (game::ShowMessage(gPendingMessage))
+    } else if (msg->type == NVSEMessagingInterface::kMessage_MainGameLoop) {
+        lighting::DebugViewFrame();
+        if (gPendingMessage && game::ShowMessage(gPendingMessage))
             gPendingMessage = nullptr;
     }
 }
@@ -149,6 +152,7 @@ EXTERN_DLL_EXPORT bool NVSEPlugin_Load(NVSEInterface* nvse) {
         kPluginVersion % 10, nvse->runtimeVersion);
     Log("A/B switch gOptimize at 0x%08X\n", reinterpret_cast<uintptr_t>(&gOptimize));
     InstallSinglePass();
+    lighting::InitDebugView();
     auto* messaging = static_cast<NVSEMessagingInterface*>(nvse->QueryInterface(kInterface_Messaging));
     if (!messaging || !messaging->RegisterListener(nvse->GetPluginHandle(), "NVSE", OnMessage))
         Log("No NVSE messaging: patches won't be checked after other plugins load\n");

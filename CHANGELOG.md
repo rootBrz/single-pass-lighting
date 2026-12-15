@@ -3,6 +3,12 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.3
+
+- Fixed robots (like Mister Handy) and some armor and clothing turning black when seen from far away.
+- Fixed a related problem that could make actor shadows look wrong on those same robots, armor and clothing.
+- Fixed thin black streaks on some rocks.
+
 ## 1.2
 
 - Fixed converted surfaces fogging toward white or black with distance (a trailer near Bitter-Springs lit too bright at night, distant objects turning black): Lighting30 took a fog mode from the blend setting of geometry that does not blend. It now takes one only from blended geometry.

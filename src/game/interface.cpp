@@ -19,4 +19,9 @@ bool ShowMessage(const char* text) {
     return create(text, nullptr, nullptr, nullptr, 0, 23, 0.0f, 0.0f, "OK", nullptr);
 }
 
+void ShowCornerMessage(const char* text) {
+    using ShowFn = bool(__cdecl*)(const char*, int, const char*, const char*, float, bool);
+    reinterpret_cast<ShowFn>(addr::kShowCornerMessage)(text, 0, nullptr, nullptr, 3.0f, true);
+}
+
 } // namespace game

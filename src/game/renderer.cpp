@@ -15,4 +15,17 @@ bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights) {
     return true;
 }
 
+void* D3DDevice() {
+    const auto* renderer = ReadAt<const uint8_t*>(addr::kRenderer);
+    return renderer ? Read<void*>(renderer, 0x288) : nullptr;
+}
+
+const uint8_t* CurrentPass() {
+    return ReadAt<const uint8_t*>(addr::kCurrentPass);
+}
+
+const float* EyePosition() {
+    return reinterpret_cast<const float*>(addr::kEyePosition);
+}
+
 } // namespace game

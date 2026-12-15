@@ -28,7 +28,7 @@ struct Patch {
     PatchKind kind;
     bool essential;
 };
-Patch gPatches[6];
+Patch gPatches[9];
 uint32_t gPatchCount;
 
 void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
@@ -174,6 +174,52 @@ bool PatchFogModeGate() {
     HookUtils::SafeWriteBuf(addr::kMaterialAlphaFogMode, kGated, sizeof(kGated));
     Remember("Lighting30 fog mode gate", addr::kMaterialAlphaFogMode, ReadAt<uintptr_t>(addr::kMaterialAlphaFogMode),
              PatchKind::kValue, true);
+    return true;
+}
+
+bool PatchSkinnedColorDeclaration() {
+    // mov eax, [ecx+0x8C]; mov esi, [pass table entry]: the field offset is the third byte
+    constexpr uint8_t kMainPass[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00, 0x8B, 0x35, 0x04, 0x0F, 0x20, 0x01};
+    constexpr uint8_t kShadowPass[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00, 0x8B, 0x35, 0xFC, 0x0F, 0x20, 0x01};
+    constexpr uint8_t kSkinnedColor = 0x94;
+    if (memcmp(reinterpret_cast<const void*>(addr::kSkinnedColorPassDeclaration), kMainPass, sizeof(kMainPass)) != 0 ||
+        memcmp(reinterpret_cast<const void*>(addr::kSkinnedColorShadowDeclaration), kShadowPass,
+               sizeof(kShadowPass)) != 0)
+        return false;
+    constexpr uintptr_t kSites[2] = {addr::kSkinnedColorPassDeclaration, addr::kSkinnedColorShadowDeclaration};
+    for (const uintptr_t at : kSites) {
+        HookUtils::SafeWriteBuf(at + 2, &kSkinnedColor, 1);
+        Remember("Lighting30 skinned vertex colour declaration", at, ReadAt<uintptr_t>(at), PatchKind::kValue, true);
+    }
+    return true;
+}
+
+namespace {
+
+// Replaces mov edx, [ebp+0xB8]; cmp [edx+0x28], 0 (ebp the geometry, esi the property): ZF clear when the data has
+// colours or flag 37 is set, which the following je reads.
+__attribute__((naked)) void CasterColorTest() {
+    asm("movl 0xB8(%ebp), %edx\n\t"
+        "cmpl $0, 0x28(%edx)\n\t"
+        "jne 1f\n\t"
+        "testb $0x20, 0x24(%esi)\n"
+        "1:\n\t"
+        "ret");
+}
+
+} // namespace
+
+bool PatchShadowCasterColorTest() {
+    // mov edx, [ebp+0xB8]; cmp [edx+0x28], 0; push 1; mov ecx, esi; je
+    constexpr uint8_t kStock[16] = {0x8B, 0x95, 0xB8, 0x00, 0x00, 0x00, 0x83, 0x7A,
+                                    0x28, 0x00, 0x6A, 0x01, 0x8B, 0xCE, 0x74, 0x52};
+    constexpr uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+    if (memcmp(reinterpret_cast<const void*>(addr::kShadowCasterColorTest), kStock, sizeof(kStock)) != 0)
+        return false;
+    HookUtils::WriteRelCall(addr::kShadowCasterColorTest, reinterpret_cast<uintptr_t>(&CasterColorTest));
+    HookUtils::SafeWriteBuf(addr::kShadowCasterColorTest + 5, kNops, sizeof(kNops));
+    Remember("Lighting30 shadow caster colour test", addr::kShadowCasterColorTest,
+             reinterpret_cast<uintptr_t>(&CasterColorTest), PatchKind::kCall, true);
     return true;
 }
 

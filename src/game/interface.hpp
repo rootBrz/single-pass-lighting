@@ -8,4 +8,7 @@ namespace game {
 // the main menu): call again later.
 bool ShowMessage(const char* text);
 
+// Shows text for a few seconds in the corner notification, without pausing the game.
+void ShowCornerMessage(const char* text);
+
 } // namespace game

@@ -62,6 +62,10 @@ for name in "${lodfix[@]}"; do
   run ./dis.exe "Loose/${name}" >"${work}/lodfixlist/${name}.asm"
 done
 python3 "${tools}/lodfix.py" check "${work}/stocklist" "${work}/lodfixlist"
+# The debug view's pixel shader (src/lighting/debug_view.cpp): embedded in the DLL, not installed in Loose.
+cp "${root}/shaders/debug_view.hlsl" "${work}/debug_view.hlsl"
+(cd "${work}" && WINEDLLOVERRIDES=d3dcompiler_43=n wine ./compile.exe debug_view.hlsl main ps_3_0 debug_view.pso)
+cp "${work}/debug_view.pso" "${root}/shaders/debug_view.pso"
 # Marks every shader as this plugin's, so it can tell when another mod's replaces one (tools/shaders/mark.py).
 python3 "${tools}/mark.py" "${work}"/Loose/*
 rm -rf "${root}/shaders/Loose"

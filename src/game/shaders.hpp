@@ -61,11 +61,23 @@ bool PatchMaterialAlphaUpload();
 // white or black with fog. Takes the mode only from blended geometry.
 bool PatchFogModeGate();
 
+// Pass 0x189 (skinned, vertex colours, out of specular range) binds the skinned declaration without vertex colour
+// (Lighting30Shader::SelectPass loads +0x8C) over a vertex buffer packed with it: UV reads the colour and colour
+// reads 0, so the mesh draws black (Mister Handy at a distance). Stock never drew such geometry on Lighting30.
+// Binds the skinned vertex colour declaration (+0x94), as its twins 0x18D and 0x198 do.
+// The same for the shadow receiver pass 0x1C7 (skinned, vertex colours).
+bool PatchSkinnedColorDeclaration();
+
+// The shadow caster passes pick their vertex colour declaration by colour data alone, but GetShaderDecl packs the
+// buffer with colour when the data has colours or flag 37 (+0x24 0x20) is set: with the flag and no colours the
+// caster binds a declaration without colour over a buffer with it. Makes the caster test both, as GetShaderDecl.
+bool PatchShadowCasterColorTest();
+
 // --- Patch check ---
 // A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
 // call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
-// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate); the others only cost conversion or speed
-// when lost.
+// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate, the skinned colour
+// declarations, the shadow caster colour test); the others only cost conversion or speed when lost.
 struct ReplacedPatch {
     const char* name;
     uintptr_t at;

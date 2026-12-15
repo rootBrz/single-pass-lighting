@@ -3,7 +3,8 @@
 Direct3D 9 pairs a ps_3_0 pixel shader only with a vs_3_0 vertex shader, so every shipped shader that shares a
 pass with a rebuilt ps_3_0 one is converted too. The conversion keeps every instruction and only renames
 registers: ps t#/v# inputs become v# with texcoord/color semantics, vs oPos/oD#/oT# outputs become o# with
-the same semantics.
+the same semantics, and writes to oD# saturate: 2.0 clamps colour outputs to 0-1, 3.0 leaves o# as written (a vertex
+colour out of range then spreads over its triangles: a black streak on NVN_RockCanyon11).
 With --sm3 a vertex shader's fog distance is also taken from clip-space (x, y, w) instead of (x, y, z): stock
 clip z is view depth minus about the near distance, but with a reversed depth projection (LOD Flicker Fix) it
 is near 0 for distant points, and the fog is lost except where x and y grow (zoom). w is view depth either way.
@@ -63,6 +64,8 @@ def convert(listing, sm3):
             l = _DCL[op] + l[len(op):]
         l = re.sub(r'\ba\.', 'a0.', l)
         l = re.sub(r'\bc\[a0\.([xyzw]) \+ (\d+)\]', r'c\2[a0.\1]' if sm3 else r'c[a0.\1 + \2]', l)
+        if sm3 and kind == 'vs' and re.match(r'^\w+ oD\d', l):
+            l = re.sub(r'^(\w+)', r'\1_sat', l, count=1)
         if rename:
             l = re.sub(r'\b(o(?:Pos|D\d|T\d)|[tv]\d)\b', lambda m: rename.get(m.group(1), m.group(1)), l)
         body.append(l)

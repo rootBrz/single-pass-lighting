@@ -45,17 +45,36 @@ Install the archive from [Releases](../../releases) with a mod manager, or extra
 When single-pass lighting turns off, the plugin shows why in a message box at the main menu.
 `logs/SinglePassLighting.log` lists every patch and check.
 
+## Debug view
+
+For tracking down wrongly lit surfaces, in a debug build only (`./build.sh debug`). Create an empty file
+`Data/NVSE/Plugins/SinglePassLighting.debug` (with a mod manager, put it in this mod's `NVSE/plugins` folder) and
+start the game:
+
+- **F10** cycles what geometry drawn by single-pass lighting shows: a colour per render pass, a colour per object,
+  its base texture, its normal map, its vertex colour, its ambient light, its lighting without textures, its fog
+  amount, then off.
+  Other geometry draws as usual. The mode shows in the corner.
+- **F7** switches single-pass lighting off and on for geometry loaded from then on: load a save or travel after
+  it to compare with stock.
+- **F11** writes every draw of the next frame to `logs/SinglePassLighting.log`: for single-pass lighting draws
+  the pass, the object's name and distance, the shader constants, textures and alpha state.
+
+Delete the file to turn it off.
+
 ## Build
 
 - `./build.sh` builds `build/SinglePassLighting.dll` and its `.pdb` (for crash logs) with clang, lld and a MinGW
   sysroot, then packs them with `shaders/Loose` into `build/SinglePassLighting.7z`, ready to install (needs `7z`).
+  `./build.sh debug` adds the debug view and packs `build/SinglePassLighting-debug.7z`.
 - `shaders/build.sh <shaderpackage017.sdp> <32-bit d3dcompiler_43.dll>` rebuilds the shaders into
   `shaders/Loose`. It needs wine, `i686-w64-mingw32-gcc` and python3 with numpy. The scripts in
   `tools/shaders/` convert the stock shaders and check, in an emulator, that the output matches stock.
 - `tests/*.sh` run the header-only parts of `src/` against fake game objects under wine.
 
 Source layout: `src/game/` wraps the engine (addresses, layouts, hooks), `src/lighting/` holds the plugin's
-changes, `src/support/` the log and module lookup, and `src/main.cpp` the NVSE entry point.
+changes and the debug view (its pixel shader is `shaders/debug_view.hlsl`), `src/support/` the log and module
+lookup, and `src/main.cpp` the NVSE entry point.
 
 ## Credits
 
