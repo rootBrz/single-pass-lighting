@@ -3,6 +3,10 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.2
+
+- Fixed converted surfaces fogging toward white or black with distance (a trailer near Bitter-Springs lit too bright at night, distant objects turning black): Lighting30 took a fog mode from the blend setting of geometry that does not blend. It now takes one only from blended geometry.
+
 ## 1.1
 
 - Fixed converted surfaces turning dark or overbright at some view angles (roads and rocks near Goodsprings, animated tents and marquees): Lighting30 kept another shader's alpha and fog constant between draws. It is now set on every draw.

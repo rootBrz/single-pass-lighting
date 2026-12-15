@@ -56,10 +56,15 @@ void SetLightCap(uint32_t lights);
 // every Lighting30 draw.
 bool PatchMaterialAlphaUpload();
 
+// Pixel c3's fog mode: stock takes it from the alpha property's destination blend even when blending is off. Stock
+// put only blended geometry on Lighting30; converted opaque geometry with a leftover SRCCOLOR or ONE there turns
+// white or black with fog. Takes the mode only from blended geometry.
+bool PatchFogModeGate();
+
 // --- Patch check ---
 // A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
 // call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
-// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload); the others only cost conversion or speed
+// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate); the others only cost conversion or speed
 // when lost.
 struct ReplacedPatch {
     const char* name;

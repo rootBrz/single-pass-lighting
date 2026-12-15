@@ -55,6 +55,12 @@ bool InstallSinglePass() {
         Log("Skipped single-pass lighting: Lighting30 c3 upload code already changed\n");
         return false;
     }
+    // Converted opaque geometry can carry a destination blend that stock reads as a fog mode, whitening or
+    // blackening it with fog (MobileHomeASNV: flags 0x1242).
+    if (!game::PatchFogModeGate()) {
+        Log("Skipped single-pass lighting: Lighting30 fog mode code already changed\n");
+        return false;
+    }
     if (!game::HookClarifyShader(ClarifyShader)) {
         Log("Skipped single-pass lighting: ClarifyShader entry already changed\n");
         return false;

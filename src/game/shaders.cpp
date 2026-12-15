@@ -28,7 +28,7 @@ struct Patch {
     PatchKind kind;
     bool essential;
 };
-Patch gPatches[5];
+Patch gPatches[6];
 uint32_t gPatchCount;
 
 void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
@@ -138,6 +138,42 @@ bool PatchMaterialAlphaUpload() {
     HookUtils::SafeWrite8(addr::kMaterialAlphaUploadJump, 0xEB); // jmp: always upload
     Remember("Lighting30 material alpha upload", addr::kMaterialAlphaUploadJump,
              ReadAt<uintptr_t>(addr::kMaterialAlphaUploadJump), PatchKind::kValue, true);
+    return true;
+}
+
+bool PatchFogModeGate() {
+    // eax = alpha property, st0 = 1.0. Stock: mode = (flags >> 5) & 0xF; 0 stores st0 in c3.z, 2 in c3.w.
+    constexpr uint8_t kStock[31] = {
+        0x0F, 0xB7, 0x40, 0x18,             // movzx eax, word [eax+0x18]
+        0xC1, 0xE8, 0x05,                   // shr eax, 5
+        0x83, 0xE0, 0x0F,                   // and eax, 0xF
+        0x75, 0x08,                         // jnz cmp
+        0xD9, 0x15, 0x68, 0x1B, 0x20, 0x01, // fst [0x01201B68]
+        0xEB, 0x0B,                         // jmp end
+        0x83, 0xF8, 0x02,                   // cmp eax, 2
+        0x75, 0x06,                         // jnz end
+        0xD9, 0x15, 0x6C, 0x1B, 0x20, 0x01, // fst [0x01201B6C]
+    };
+    // The same, skipped when flags bit 0 (blend) is clear. ecx is free here (0x00BBEC85 reloads cl).
+    constexpr uint8_t kGated[31] = {
+        0x0F, 0xB7, 0x40, 0x18,       // movzx eax, word [eax+0x18]
+        0xA8, 0x01,                   // test al, 1
+        0x74, 0x17,                   // jz end
+        0xC1, 0xE8, 0x05,             // shr eax, 5
+        0x83, 0xE0, 0x0F,             // and eax, 0xF
+        0xB9, 0x68, 0x1B, 0x20, 0x01, // mov ecx, 0x01201B68
+        0x75, 0x02,                   // jnz cmp
+        0xD9, 0x11,                   // fst [ecx]
+        0x3C, 0x02,                   // cmp al, 2
+        0x75, 0x04,                   // jnz end
+        0xD9, 0x51, 0x04,             // fst [ecx+4]
+        0x90,                         // nop
+    };
+    if (memcmp(reinterpret_cast<const void*>(addr::kMaterialAlphaFogMode), kStock, sizeof(kStock)) != 0)
+        return false;
+    HookUtils::SafeWriteBuf(addr::kMaterialAlphaFogMode, kGated, sizeof(kGated));
+    Remember("Lighting30 fog mode gate", addr::kMaterialAlphaFogMode, ReadAt<uintptr_t>(addr::kMaterialAlphaFogMode),
+             PatchKind::kValue, true);
     return true;
 }
 

@@ -38,4 +38,8 @@ constexpr uintptr_t kLightCapImmediate = 0x00BBC97A;
 // geometry fades and on the draw after
 constexpr uintptr_t kMaterialAlphaUploadJump = 0x00BBEC9F;
 
+// Same function: the 31 bytes that pick pixel c3's fog mode (z darken, w brighten) from the alpha property's
+// destination blend (flags bits 5-8: ONE darkens, SRCCOLOR brightens), up to the fcomp at 0x00BBEC7F
+constexpr uintptr_t kMaterialAlphaFogMode = 0x00BBEC60;
+
 } // namespace addr
