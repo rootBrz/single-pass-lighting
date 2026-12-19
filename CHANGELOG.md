@@ -3,6 +3,13 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.5
+
+- Fixed the red goggles of the NCR Ranger helmet turning white from far away: the distant glow shader now keeps the glow's colour too.
+- Fixed the Stealth Boy cloak on Mister Handy and other robots: one cloak pass read the robot's vertex colours as texture coordinates.
+- Hair, faces and parallax surfaces lit by more than 3 point lights keep the strongest 3. Their shaders draw only 3, and before this they kept whichever 3 came first.
+- Actor shadows no longer depend on a shader constant left behind by whatever was drawn before them.
+
 ## 1.4
 
 - Fixed the Stealth Boy and other cloak effects on the player and actors: dark smears across the screen and missing body parts.

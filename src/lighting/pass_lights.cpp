@@ -3,7 +3,7 @@
 // neighbouring meshes light differently and lit walls break into blocks. lightwatch.hpp sets the flag for those
 // changes, scanning the scene's lights once per frame at the first call (renderer frame counter).
 // Each main pass with more lights than its shaders read gets its strongest lights first (lightorder.hpp), so the
-// lights a shader drops are the weakest.
+// lights a shader drops are the weakest; the eye environment map pass reflects the light stock's sort puts first.
 // Each shadow pass gets its own actor's shadow light (shadowlights.hpp).
 #include "lighting/pass_lights.hpp"
 
@@ -33,18 +33,29 @@ void WatchLights() {
     gLightWatcher.Scan(lights);
 }
 
-void OrderOverfullPasses(const uint8_t* passArray) {
+void OrderPassLights(const uint8_t* passArray, const uint8_t* lightList) {
+    const float* offset = game::SceneLightOffset();
     uint8_t* const* data = game::PassArrayData(passArray);
     const uint16_t size = game::PassArraySize(passArray);
     for (uint16_t i = 0; data && i < size; ++i) {
         const uint8_t* pass = data[i];
-        if (!pass || game::PassLightCount(pass) <= ShaderLights())
+        if (!pass)
+            continue;
+        const uint16_t type = game::PassType(pass);
+        const bool eye = type == game::kEyeEnvMapPass && game::PassLightCount(pass) == 1;
+        if (!eye && game::PassLightCount(pass) <= ShaderLights(type))
             continue;
         const uint8_t* geometry = game::PassGeometry(pass);
         uint8_t** lights = game::PassLights(pass);
         const float* bound = geometry ? game::GeometryWorldBound(geometry) : nullptr;
-        if (game::IsMainPass(game::PassType(pass)) && lights && bound)
+        if (!lights || !bound)
+            continue;
+        if (eye) {
+            if (uint8_t* nearest = offset ? lightorder::Nearest(lightList, bound, offset) : nullptr)
+                lights[0] = nearest;
+        } else if (game::IsMainPass(type)) {
             lightorder::Order(lights, game::PassLightCount(pass), bound);
+        }
     }
 }
 
@@ -56,7 +67,7 @@ void* __fastcall L30GetRenderPasses(void* property, void*, void* geometry, int e
     void* passes =
         game::StockL30GetRenderPasses(property, geometry, enabledPasses, count, renderMode, accumulator, update);
     if (gOptimize && passes) {
-        OrderOverfullPasses(static_cast<const uint8_t*>(passes));
+        OrderPassLights(static_cast<const uint8_t*>(passes), game::PropertyLightList(property));
         if (!shadowlights::Assign(static_cast<const uint8_t*>(passes), game::PropertyLightList(property)))
             game::InvalidatePasses(static_cast<uint8_t*>(property));
     }

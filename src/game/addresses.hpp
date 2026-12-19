@@ -32,18 +32,17 @@ constexpr uintptr_t kL30GetRenderPasses = 0x00BB4740;
 
 // Lighting30Shader::PresetStages (0x00C072C0) fills the per-pass tables below; row i belongs to the pass object at
 // 0x01200EC0 + 4i (pass type i + 376 up to 0x1CC). The first table holds the vertex constant packets (bit n + 1 for
-// packet n of the 17 at 0x01201080; packet 4 is BoneMatrix3, c52), the second the pixel packets at 0x012010C4 (bit 6
-// is the refraction power, pixel c6).
-constexpr uintptr_t kPassPacketsA = 0x01200A28;
-constexpr uintptr_t kPassPacketsB = 0x01200868;
-// PresetStages ends by calling InitShaderConstantMaps (thiscall, no arguments), which builds each pass object's constant
-// map from the first table: a packet missing from a pass's row then is missing from its map, whatever the row says later.
-constexpr uintptr_t kInitConstantMapsCall = 0x00C0ABA4;
-constexpr uintptr_t kInitConstantMaps = 0x00C06F80;
-// Lighting30Shader vtable entry of UpdateShaderDirtyFlags (thiscall, pass type, ret 4): before each draw it enables the
-// packets of one row, pass type - 376 (0x1D3-0x1DA: - 378).
-constexpr uintptr_t kL30EnablePacketsEntry = 0x010BA1F4;
-constexpr uintptr_t kL30EnablePackets = 0x00BBE120;
+// packet n of the 17 at 0x01201080; packet 4 is BoneMatrix3, c52), the second (0x01200868) the pixel packets at
+// 0x012010C4 (bit 6 is the refraction power, pixel c6). PresetStages ends by calling InitShaderConstantMaps
+// (0x00C06F80), which builds each pass object's constant map from the first table: a packet missing from a pass's
+// row then is missing from its map, whatever the row says later.
+// PresetStages' only store to the eye environment map pass's row (0x1C3, row 75 at 0x01200B54):
+// mov dword [0x01200B54], 0x32082.
+constexpr uintptr_t kEyePassPacketsStore = 0x00C099AC;
+// Lighting30Shader::UpdateShaderDirtyFlags (0x00BBE120, thiscall, pass type read into eax): before each draw it
+// enables the packets of one row of both tables, esi. Its switch sets esi for the special passes (0x1D3-0x1DA:
+// type - 378); every other type reaches lea esi, [eax - 376] here, followed by xor ecx, ecx and lea eax, [ecx + 1].
+constexpr uintptr_t kPassRowDefault = 0x00BBE213;
 
 // Lighting30Shader::SetupGeometryConstants (0x00BBEF90) calls UpdateTransformedPosition (__stdcall, a 4x4 matrix by
 // value and the geometry) for every pass but the texture effect ones; it fills the c40 packet's data with the camera
@@ -76,6 +75,9 @@ constexpr uintptr_t kSkinnedColorPassDeclaration = 0x00C0ADCC;
 // The same for case 0x1C7, the shadow receiver pass of skinned vertex-coloured geometry (0x1C5 without skinning loads
 // +0x84, colour).
 constexpr uintptr_t kSkinnedColorShadowDeclaration = 0x00C0B4B9;
+// The same for case 0x1CF, the refraction (Stealth Boy cloak) pass GetRenderPasses picks for skinned geometry with
+// vertex colours (0x1CE without).
+constexpr uintptr_t kSkinnedColorCloakDeclaration = 0x00C0B5BE;
 // Lighting30ShaderProperty::GetRenderPasses, depth map (shadow caster) passes: mov edx, [geometry+0xB8]; cmp
 // [edx+0x28], 0 picks 0x1C9/0x1CB (colour declaration) by colour data alone.
 constexpr uintptr_t kShadowCasterColorTest = 0x00BB47E3;

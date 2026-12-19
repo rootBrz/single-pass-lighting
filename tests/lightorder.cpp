@@ -6,8 +6,14 @@
 #include <cstdio>
 #include <cstdlib>
 
+struct Node {
+    Node* next;
+    void* prev;
+    void* item;
+};
+
 struct FakeLight {
-    alignas(4) uint8_t ssl[0x100] = {};
+    alignas(4) uint8_t ssl[0x120] = {};
     alignas(4) uint8_t light[0x100] = {};
     FakeLight(float x, float dimmer, float radius) { Set(x, dimmer, radius); }
     void Set(float x, float dimmer, float radius) {
@@ -62,6 +68,24 @@ int main() {
             for (uint32_t i = 2; i < n; ++i)
                 assert(lightorder::Score(list[i - 1], bound) >= lightorder::Score(list[i], bound));
     }
+    // Nearest: the lowest gap in light radii, brightness ignored; culled lights skipped, an empty item ends the
+    // list, null if none is active. The offset moves every light.
+    FakeLight bright(70, 50, 100), lamp(30, 0.1f, 100), culled(10, 5, 100), hidden(10, 5, 100), after(0, 1, 100);
+    const uint16_t frustumCulled = 0xFF;
+    memcpy(culled.ssl + 0x110, &frustumCulled, 2);
+    hidden.light[0x30] = 1;
+    // Gaps: bright (70 - 10) / 100 = 0.6, lamp (30 - 10) / 100 = 0.2, far 4.9.
+    Node chain[6] = {{&chain[1], nullptr, bright.ssl}, {&chain[2], nullptr, lamp.ssl},
+                     {&chain[3], nullptr, culled.ssl}, {&chain[4], nullptr, hidden.ssl},
+                     {&chain[5], nullptr, nullptr},    {nullptr, nullptr, after.ssl}};
+    const auto* head = reinterpret_cast<const uint8_t*>(chain);
+    const float zero[] = {0, 0, 0}, shift[] = {-60, 0, 0};
+    assert(lightorder::Nearest(head, bound, zero) == lamp.ssl);
+    assert(lightorder::Nearest(head, bound, shift) == bright.ssl); // bright at 10, lamp at -30
+    Node off[2] = {{&off[1], nullptr, culled.ssl}, {nullptr, nullptr, far.ssl}};
+    assert(lightorder::Nearest(reinterpret_cast<const uint8_t*>(off), bound, zero) == far.ssl);
+    assert(!lightorder::Nearest(reinterpret_cast<const uint8_t*>(chain + 2), bound, zero));
+    assert(!lightorder::Nearest(nullptr, bound, zero));
     puts("lightorder: PASS");
     return 0;
 }

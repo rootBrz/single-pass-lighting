@@ -45,25 +45,12 @@ void* __fastcall ClarifyShader(void* property, void*, void* geometry, int forceS
     return game::ConstructLighting30Property(memory, property);
 }
 
-void __fastcall EnablePackets(void* shader, void*, uint32_t pass) {
-    game::EnableBoundPassPackets(shader, pass);
-}
-
-void __fastcall InitConstantMaps(void* shader, void*) {
-    Log(game::AddEyePositionPacket() ? "Single-pass lighting: eye pass position packet added\n"
-                                     : "Single-pass lighting: eye pass constant flags not stock, left alone\n");
-    game::StockInitConstantMaps(shader);
-}
-
-// Per-pass constants stock leaves unset. The eye environment map pass wants the camera in camera-relative world
-// space (stock puts it in the geometry's model space); the actor shadow receivers read pixel c8, which nothing sets.
+// The eye environment map pass wants the camera in camera-relative world space; stock puts it in the geometry's
+// model space.
 void __stdcall UpdateTransformedPosition(game::ShaderMatrix matrix, void* geometry) {
     game::StockUpdateTransformedPosition(matrix, geometry);
-    const uint32_t pass = game::CurrentPassType();
-    if (pass == game::kEyeEnvMapPass)
+    if (game::CurrentPassType() == game::kEyeEnvMapPass)
         game::SetEyeEnvMapPosition();
-    else if (pass >= game::kFirstShadowReceiverPass && pass <= game::kLastShadowReceiverPass)
-        game::ClearShadowReceiverAlphaSwitch();
 }
 
 } // namespace
@@ -98,12 +85,12 @@ bool InstallSinglePass() {
         return false;
     }
     // Cloaked actors (Stealth Boy) draw through Lighting30's refraction passes once converted.
-    if (!game::HookL30EnablePackets(EnablePackets)) {
-        Log("Skipped single-pass lighting: Lighting30 UpdateShaderDirtyFlags entry already changed\n");
+    if (!game::PatchBoundPassRow()) {
+        Log("Skipped single-pass lighting: Lighting30 pass packet row code already changed\n");
         return false;
     }
-    if (!game::HookL30InitConstantMaps(InitConstantMaps)) {
-        Log("Skipped single-pass lighting: Lighting30 constant map call already changed\n");
+    if (!game::PatchEyePassPackets()) {
+        Log("Skipped single-pass lighting: Lighting30 eye pass packet store already changed\n");
         return false;
     }
     if (!game::HookL30UpdateTransformedPosition(UpdateTransformedPosition)) {

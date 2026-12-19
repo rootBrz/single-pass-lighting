@@ -28,4 +28,9 @@ const float* EyePosition() {
     return reinterpret_cast<const float*>(addr::kEyePosition);
 }
 
+const float* SceneLightOffset() {
+    const auto* scene = ReadAt<const uint8_t*>(addr::kShadowSceneNode);
+    return scene ? reinterpret_cast<const float*>(scene + 0x1E4) : nullptr;
+}
+
 } // namespace game

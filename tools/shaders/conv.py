@@ -14,14 +14,17 @@ import re
 import sys
 
 _DCL = {'dcl_weight': 'dcl_blendweight', 'dcl_blend': 'dcl_blendindices'}
+_NO_OPERANDS = {'else', 'endif', 'endrep', 'endloop', 'break', 'ret', 'nop'}
 
 
 def fog_from_w(body):
-    """Stock: dp4 o0.w, c, src / dp4 rP.xyz / dp3 rD, rP, rP (fog distance) / mov o0.xyz, rP."""
+    """Stock: dp4 o0.w, c, src / dp4 rP.xyz / dp3 rD, rP, rP (fog distance) / mov o0.xyz, rP. Older Wine prints
+    source registers with .xyzw, newer without."""
     w = next(re.match(r'^dp4 o0\.w, (\S+), (\S+)$', l) for l in body if l.startswith('dp4 o0.w,'))
     m = next(i for i, l in enumerate(body) if l.startswith('mov o0.xyz,'))
-    clip = re.match(r'^mov o0\.xyz, (r\d+)\.xyzw$', body[m]).group(1)
-    d = max(i for i in range(m) if re.match(r'^dp3 r\d+\.[xyzw], %s\.xyzw, %s\.xyzw$' % (clip, clip), body[i]))
+    clip = re.match(r'^mov o0\.xyz, (r\d+)(?:\.xyzw)?$', body[m]).group(1)
+    d = max(i for i in range(m)
+            if re.match(r'^dp3 r\d+\.[xyzw], %s(?:\.xyzw)?, %s(?:\.xyzw)?$' % (clip, clip), body[i]))
     source = w.group(2).split('.')[0]
     assert not any(l.split(' ')[1].startswith(source) for l in body[body.index(w.group(0)) + 1:d] if ' ' in l), source
     body[d:m + 1] = ['mov o0.xyz, %s.xyzw' % clip, 'dp4 %s.z, %s, %s' % (clip, w.group(1), w.group(2)), body[d]] + \
@@ -31,6 +34,8 @@ def fog_from_w(body):
 def convert(listing, sm3):
     lines = [l.strip() for l in listing.splitlines()
              if l.strip() and not l.startswith('====') and l.isascii() and l.isprintable()]
+    # Newer Wine can print stray bytes after the code.
+    lines = lines[:1] + [l for l in lines[1:] if ' ' in l or l in _NO_OPERANDS]
     header = lines[0]
     kind = header[:2]
     body = []
@@ -55,7 +60,7 @@ def convert(listing, sm3):
     for l in lines[1:]:
         op = l.split(' ')[0]
         if op == 'def':
-            reg, values = l[4:].split('=')
+            reg, values = re.split(r'\s*[=,]\s*', l[4:], maxsplit=1)  # Wine: "def c1 = x, ..." or "def c1, x, ..."
             body.append('def %s, %s' % (reg.strip(), ', '.join(repr(float(v)) for v in values.split(','))))
             continue
         if sm3 and kind == 'ps' and re.match(r'^dcl(_pp)?(_centroid)?\s+[tv]\d', l):
@@ -63,6 +68,7 @@ def convert(listing, sm3):
         if op in _DCL:
             l = _DCL[op] + l[len(op):]
         l = re.sub(r'\ba\.', 'a0.', l)
+        l = re.sub(r'\bc(\d+)\[a0\.([xyzw])\]', r'c[a0.\2 + \1]', l)  # newer Wine prints c52[a0.y]
         l = re.sub(r'\bc\[a0\.([xyzw]) \+ (\d+)\]', r'c\2[a0.\1]' if sm3 else r'c[a0.\1 + \2]', l)
         if sm3 and kind == 'vs' and re.match(r'^\w+ oD\d', l):
             l = re.sub(r'^(\w+)', r'\1_sat', l, count=1)

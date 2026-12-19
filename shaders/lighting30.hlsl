@@ -1,8 +1,9 @@
 // Lighting30 (single-pass) object pixel shaders with up to 19 point lights, rebuilt from the shipped
-// SM3000/SM3001/SM3003/SM3011 bytecode (ps_2_x). Those read at most 3 point lights: ps_2_x has 32 constants
+// SM3000/SM3001/SM3003/SM3010/SM3011 bytecode (ps_2_x). Those read at most 3 point lights: ps_2_x has 32 constants
 // and no relative addressing, so they pick each light through compare chains. Built as ps_3_0 with a loop:
 //   SM3000: no defines            diffuse
 //   SM3001: SPECULAR              + Blinn specular
+//   SM3010: GLOW                  + glow map
 //   SM3011: SPECULAR GLOW         + glow map
 //   SM3003: HAIR                  tinted hair specular, layer map, lookup texture
 // Constants (Lighting30Shader::SetupGeometryConstants_Lights and friends):
@@ -96,8 +97,8 @@ float4 main(Input input) : COLOR0 {
 
     float3 lit = diffuse + Ambient.rgb;
 #if defined(GLOW)
-    // The glow map's colour, as ShadowLightShader (SLS2042: emittance x glow.rgb); the shipped SM3011 reads only red,
-    // which turns a red glow grey. Unclamped in both: with HDR the render target is floating point.
+    // The glow map's colour, as ShadowLightShader (SLS2042: emittance x glow.rgb); the shipped SM3010/SM3011 read
+    // only red, which turns a red glow grey. Unclamped in both: with HDR the render target is floating point.
     lit += GlowColor.rgb * tex2D(GlowMap, input.uv.xy).rgb;
 #endif
 #if defined(HAIR)

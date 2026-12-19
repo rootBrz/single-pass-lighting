@@ -1,10 +1,7 @@
 #include "game/shaders.hpp"
 
-#include <d3d9.h>
-
 #include "game/addresses.hpp"
 #include "game/memory.hpp"
-#include "game/renderer.hpp"
 #include "shared/SafeWrite/SafeWrite.hpp"
 
 namespace game {
@@ -37,6 +34,34 @@ uint32_t gPatchCount;
 void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
     gPatches[gPatchCount++] = {name, at, expected, kind, essential};
 }
+
+template <size_t N> bool Holds(uintptr_t at, const uint8_t (&bytes)[N]) {
+    return memcmp(reinterpret_cast<const void*>(at), bytes, N) == 0;
+}
+
+constexpr uint16_t kJnzUpload = 0x1375; // jnz +0x13, to the c3 upload
+// eax = alpha property, st0 = 1.0. Stock: mode = (flags >> 5) & 0xF; 0 stores st0 in c3.z, 2 in c3.w.
+constexpr uint8_t kStockFogMode[31] = {
+    0x0F, 0xB7, 0x40, 0x18,             // movzx eax, word [eax+0x18]
+    0xC1, 0xE8, 0x05,                   // shr eax, 5
+    0x83, 0xE0, 0x0F,                   // and eax, 0xF
+    0x75, 0x08,                         // jnz cmp
+    0xD9, 0x15, 0x68, 0x1B, 0x20, 0x01, // fst [0x01201B68]
+    0xEB, 0x0B,                         // jmp end
+    0x83, 0xF8, 0x02,                   // cmp eax, 2
+    0x75, 0x06,                         // jnz end
+    0xD9, 0x15, 0x6C, 0x1B, 0x20, 0x01, // fst [0x01201B6C]
+};
+// mov eax, [ecx+0x8C]; mov esi, [pass table entry]: the field offset is the third byte
+constexpr uint8_t kStockMainPassDeclaration[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00,
+                                                   0x8B, 0x35, 0x04, 0x0F, 0x20, 0x01};
+constexpr uint8_t kStockShadowPassDeclaration[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00,
+                                                     0x8B, 0x35, 0xFC, 0x0F, 0x20, 0x01};
+constexpr uint8_t kStockCloakPassDeclaration[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00,
+                                                    0x8B, 0x35, 0x14, 0x10, 0x20, 0x01};
+// mov edx, [ebp+0xB8]; cmp [edx+0x28], 0; push 1; mov ecx, esi; je
+constexpr uint8_t kStockCasterColorTest[16] = {0x8B, 0x95, 0xB8, 0x00, 0x00, 0x00, 0x83, 0x7A,
+                                               0x28, 0x00, 0x6A, 0x01, 0x8B, 0xCE, 0x74, 0x52};
 
 } // namespace
 
@@ -125,52 +150,52 @@ void StockSortLights(void* property, void* bound) {
     reinterpret_cast<void(__thiscall*)(void*, void*)>(addr::kSortShadowSceneLights)(property, bound);
 }
 
-bool HookL30EnablePackets(EnablePacketsFn hook) {
-    if (ReadAt<uintptr_t>(addr::kL30EnablePacketsEntry) != addr::kL30EnablePackets)
-        return false;
-    HookUtils::SafeWrite32(addr::kL30EnablePacketsEntry, reinterpret_cast<uintptr_t>(hook));
-    Remember("Lighting30 UpdateShaderDirtyFlags vtable entry", addr::kL30EnablePacketsEntry,
-             reinterpret_cast<uintptr_t>(hook), PatchKind::kEntry, true);
-    return true;
+namespace {
+
+constexpr uint8_t kStockPassRow[6] = {0x8D, 0xB0, 0x88, 0xFE, 0xFF, 0xFF}; // lea esi, [eax - 376]
+
+// Called from kPassRowDefault in place of kStockPassRow: esi = the row of the pass object SelectPass binds for pass
+// type eax (0x1CD, 0x1CE: type - 377; 0x1CF-0x1DF: type - 378). Only esi is live after it: the next two
+// instructions overwrite ecx, eax and the flags. The special passes 0x1D3-0x1DA do not get here.
+__attribute__((naked)) void BoundPassRow() {
+    asm("leal -0x178(%eax), %esi\n\t"
+        "cmpl $0x1CD, %eax\n\t"
+        "jb 1f\n\t"
+        "cmpl $0x1DF, %eax\n\t"
+        "ja 1f\n\t"
+        "decl %esi\n\t"
+        "cmpl $0x1CE, %eax\n\t"
+        "jbe 1f\n\t"
+        "decl %esi\n"
+        "1:\n\t"
+        "ret");
 }
 
-void EnableBoundPassPackets(void* shader, uint32_t pass) {
-    const auto stock = reinterpret_cast<void(__thiscall*)(void*, uint32_t)>(addr::kL30EnablePackets);
-    if (pass < 0x1CD || pass > 0x1DF) // 0x1E0 and 0x1E1 return before the rows
-        return stock(shader, pass);
-    const uint32_t enabled = pass >= 0x1D3 && pass <= 0x1DA ? pass - 378 : pass - 376;
-    const uint32_t bound = pass <= 0x1CE ? pass - 377 : pass - 378;
-    if (enabled == bound)
-        return stock(shader, pass);
-    auto* a = reinterpret_cast<uint32_t*>(addr::kPassPacketsA);
-    auto* b = reinterpret_cast<uint32_t*>(addr::kPassPacketsB);
-    const uint32_t savedA = a[enabled], savedB = b[enabled];
-    a[enabled] = a[bound];
-    b[enabled] = b[bound];
-    stock(shader, pass);
-    a[enabled] = savedA;
-    b[enabled] = savedB;
-}
+} // namespace
 
-bool HookL30InitConstantMaps(InitConstantMapsFn hook) {
-    if (!IsCallTo(addr::kInitConstantMapsCall, addr::kInitConstantMaps))
+bool PatchBoundPassRow() {
+    if (!Holds(addr::kPassRowDefault, kStockPassRow))
         return false;
-    HookUtils::WriteRelCall(addr::kInitConstantMapsCall, hook);
-    Remember("Lighting30 constant map call", addr::kInitConstantMapsCall, reinterpret_cast<uintptr_t>(hook),
+    HookUtils::WriteRelCall(addr::kPassRowDefault, reinterpret_cast<uintptr_t>(&BoundPassRow));
+    HookUtils::SafeWrite8(addr::kPassRowDefault + 5, 0x90);
+    Remember("Lighting30 pass packet row", addr::kPassRowDefault, reinterpret_cast<uintptr_t>(&BoundPassRow),
              PatchKind::kCall, true);
     return true;
 }
 
-void StockInitConstantMaps(void* shader) {
-    reinterpret_cast<void(__thiscall*)(void*)>(addr::kInitConstantMaps)(shader);
-}
+namespace {
 
-bool AddEyePositionPacket() {
-    constexpr uint32_t stock = 0x32082, eyePosition = 0x400; // packet 9, c40
-    uint32_t& row = reinterpret_cast<uint32_t*>(addr::kPassPacketsA)[kEyeEnvMapPass - 376];
-    if (row != stock && row != (stock | eyePosition))
+constexpr uint8_t kStockEyePassPackets[10] = {0xC7, 0x05, 0x54, 0x0B, 0x20, 0x01,  // mov dword [0x01200B54],
+                                              0x82, 0x20, 0x03, 0x00};             //   0x32082
+constexpr uint32_t kEyePassPackets = 0x32082 | 0x400;                             // + packet 9, c40
+
+} // namespace
+
+bool PatchEyePassPackets() {
+    if (!Holds(addr::kEyePassPacketsStore, kStockEyePassPackets))
         return false;
-    row = stock | eyePosition;
+    HookUtils::SafeWrite32(addr::kEyePassPacketsStore + 6, kEyePassPackets);
+    Remember("Lighting30 eye pass packets", addr::kEyePassPacketsStore + 6, kEyePassPackets, PatchKind::kValue, true);
     return true;
 }
 
@@ -200,13 +225,6 @@ void SetEyeEnvMapPosition() {
     data[3] = 1.0f;
 }
 
-void ClearShadowReceiverAlphaSwitch() {
-    if (auto* device = static_cast<IDirect3DDevice9*>(D3DDevice())) {
-        static const float zero[4] = {};
-        device->SetPixelShaderConstantF(8, zero, 1);
-    }
-}
-
 bool PatchLightCap(uint32_t lights) {
     if (ReadAt<uint32_t>(addr::kLightCapImmediate) != kStockLightCap)
         return false;
@@ -217,7 +235,6 @@ bool PatchLightCap(uint32_t lights) {
 }
 
 bool PatchMaterialAlphaUpload() {
-    constexpr uint16_t kJnzUpload = 0x1375; // jnz +0x13, to the upload
     if (ReadAt<uint16_t>(addr::kMaterialAlphaUploadJump) != kJnzUpload)
         return false;
     HookUtils::SafeWrite8(addr::kMaterialAlphaUploadJump, 0xEB); // jmp: always upload
@@ -227,19 +244,7 @@ bool PatchMaterialAlphaUpload() {
 }
 
 bool PatchFogModeGate() {
-    // eax = alpha property, st0 = 1.0. Stock: mode = (flags >> 5) & 0xF; 0 stores st0 in c3.z, 2 in c3.w.
-    constexpr uint8_t kStock[31] = {
-        0x0F, 0xB7, 0x40, 0x18,             // movzx eax, word [eax+0x18]
-        0xC1, 0xE8, 0x05,                   // shr eax, 5
-        0x83, 0xE0, 0x0F,                   // and eax, 0xF
-        0x75, 0x08,                         // jnz cmp
-        0xD9, 0x15, 0x68, 0x1B, 0x20, 0x01, // fst [0x01201B68]
-        0xEB, 0x0B,                         // jmp end
-        0x83, 0xF8, 0x02,                   // cmp eax, 2
-        0x75, 0x06,                         // jnz end
-        0xD9, 0x15, 0x6C, 0x1B, 0x20, 0x01, // fst [0x01201B6C]
-    };
-    // The same, skipped when flags bit 0 (blend) is clear. ecx is free here (0x00BBEC85 reloads cl).
+    // kStockFogMode, skipped when flags bit 0 (blend) is clear. ecx is free here (0x00BBEC85 reloads cl).
     constexpr uint8_t kGated[31] = {
         0x0F, 0xB7, 0x40, 0x18,       // movzx eax, word [eax+0x18]
         0xA8, 0x01,                   // test al, 1
@@ -254,7 +259,7 @@ bool PatchFogModeGate() {
         0xD9, 0x51, 0x04,             // fst [ecx+4]
         0x90,                         // nop
     };
-    if (memcmp(reinterpret_cast<const void*>(addr::kMaterialAlphaFogMode), kStock, sizeof(kStock)) != 0)
+    if (!Holds(addr::kMaterialAlphaFogMode, kStockFogMode))
         return false;
     HookUtils::SafeWriteBuf(addr::kMaterialAlphaFogMode, kGated, sizeof(kGated));
     Remember("Lighting30 fog mode gate", addr::kMaterialAlphaFogMode, ReadAt<uintptr_t>(addr::kMaterialAlphaFogMode),
@@ -263,15 +268,13 @@ bool PatchFogModeGate() {
 }
 
 bool PatchSkinnedColorDeclaration() {
-    // mov eax, [ecx+0x8C]; mov esi, [pass table entry]: the field offset is the third byte
-    constexpr uint8_t kMainPass[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00, 0x8B, 0x35, 0x04, 0x0F, 0x20, 0x01};
-    constexpr uint8_t kShadowPass[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00, 0x00, 0x8B, 0x35, 0xFC, 0x0F, 0x20, 0x01};
-    constexpr uint8_t kSkinnedColor = 0x94;
-    if (memcmp(reinterpret_cast<const void*>(addr::kSkinnedColorPassDeclaration), kMainPass, sizeof(kMainPass)) != 0 ||
-        memcmp(reinterpret_cast<const void*>(addr::kSkinnedColorShadowDeclaration), kShadowPass,
-               sizeof(kShadowPass)) != 0)
+    constexpr uint8_t kSkinnedColor = 0x94; // the third byte, the declaration field offset
+    if (!Holds(addr::kSkinnedColorPassDeclaration, kStockMainPassDeclaration) ||
+        !Holds(addr::kSkinnedColorShadowDeclaration, kStockShadowPassDeclaration) ||
+        !Holds(addr::kSkinnedColorCloakDeclaration, kStockCloakPassDeclaration))
         return false;
-    constexpr uintptr_t kSites[2] = {addr::kSkinnedColorPassDeclaration, addr::kSkinnedColorShadowDeclaration};
+    constexpr uintptr_t kSites[3] = {addr::kSkinnedColorPassDeclaration, addr::kSkinnedColorShadowDeclaration,
+                                     addr::kSkinnedColorCloakDeclaration};
     for (const uintptr_t at : kSites) {
         HookUtils::SafeWriteBuf(at + 2, &kSkinnedColor, 1);
         Remember("Lighting30 skinned vertex colour declaration", at, ReadAt<uintptr_t>(at), PatchKind::kValue, true);
@@ -311,11 +314,8 @@ bool HookLight0Setup() {
 }
 
 bool PatchShadowCasterColorTest() {
-    // mov edx, [ebp+0xB8]; cmp [edx+0x28], 0; push 1; mov ecx, esi; je
-    constexpr uint8_t kStock[16] = {0x8B, 0x95, 0xB8, 0x00, 0x00, 0x00, 0x83, 0x7A,
-                                    0x28, 0x00, 0x6A, 0x01, 0x8B, 0xCE, 0x74, 0x52};
     constexpr uint8_t kNops[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
-    if (memcmp(reinterpret_cast<const void*>(addr::kShadowCasterColorTest), kStock, sizeof(kStock)) != 0)
+    if (!Holds(addr::kShadowCasterColorTest, kStockCasterColorTest))
         return false;
     HookUtils::WriteRelCall(addr::kShadowCasterColorTest, reinterpret_cast<uintptr_t>(&CasterColorTest));
     HookUtils::SafeWriteBuf(addr::kShadowCasterColorTest + 5, kNops, sizeof(kNops));
@@ -326,6 +326,34 @@ bool PatchShadowCasterColorTest() {
 
 void SetLightCap(uint32_t lights) {
     HookUtils::SafeWrite32(addr::kLightCap, lights);
+}
+
+const char* ChangedSite() {
+    if (ReadAt<uintptr_t>(addr::kL30GetRenderPassesEntry) != addr::kL30GetRenderPasses)
+        return "Lighting30 GetRenderPasses vtable entry";
+    if (ReadAt<uint32_t>(addr::kLightCapImmediate) != kStockLightCap)
+        return "Lighting30 light cap";
+    if (ReadAt<uint16_t>(addr::kMaterialAlphaUploadJump) != kJnzUpload)
+        return "Lighting30 c3 upload code";
+    if (!Holds(addr::kMaterialAlphaFogMode, kStockFogMode))
+        return "Lighting30 fog mode code";
+    if (!Holds(addr::kSkinnedColorPassDeclaration, kStockMainPassDeclaration) ||
+        !Holds(addr::kSkinnedColorShadowDeclaration, kStockShadowPassDeclaration) ||
+        !Holds(addr::kSkinnedColorCloakDeclaration, kStockCloakPassDeclaration))
+        return "Lighting30 skinned vertex colour declaration code";
+    if (!Holds(addr::kShadowCasterColorTest, kStockCasterColorTest))
+        return "Lighting30 shadow caster colour test";
+    if (!IsCallTo(addr::kLight0Call, addr::kSetDirectionalLight3x))
+        return "Lighting30 light 0 setup call";
+    if (!Holds(addr::kPassRowDefault, kStockPassRow))
+        return "Lighting30 pass packet row code";
+    if (!Holds(addr::kEyePassPacketsStore, kStockEyePassPackets))
+        return "Lighting30 eye pass packet store";
+    if (!IsCallTo(addr::kUpdateTransformedPositionCall, addr::kUpdateTransformedPosition))
+        return "Lighting30 eye position call";
+    if (ReadAt<uintptr_t>(addr::kClarifyShaderEntry) != addr::kClarifyShader)
+        return "ClarifyShader vtable entry";
+    return nullptr;
 }
 
 bool FindReplacedPatch(ReplacedPatch& replaced) {

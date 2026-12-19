@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from emu import Shader  # noqa: E402
 
 N = 4000
-REBUILT = ['SM3000.pso', 'SM3001.pso', 'SM3003.pso', 'SM3011.pso']
+REBUILT = ['SM3000.pso', 'SM3001.pso', 'SM3003.pso', 'SM3010.pso', 'SM3011.pso']
 rng = np.random.default_rng(7)
 
 
@@ -105,11 +105,26 @@ def compare(name, a_shader, b_shader, c, ins, tol, skip_fog=False):
     return None
 
 
+def glow_rgb(name, text):
+    """Stock SM3010/SM3011 scale the glow colour by the glow map's red only (mad r2.xyz, r2, r3.x, c0); the rebuilt
+    ones use its colour, as ShadowLightShader does (shaders/lighting30.hlsl). Keeps the sampled colour in r31 before
+    r3.yzw are reused, and uses it there."""
+    free = not re.search(r'\br31\b', text)
+    text, loads = re.subn(r'^(texld r3(?:\.xyzw)?, t0\S*, s6)$', r'\1\nmov r31, r3', text, flags=re.M)
+    text, uses = re.subn(r'^(mad_pp r2\.xyz, r2\S*, )r3\.x(?:xxx)?(, c0\S*)$', r'\1r31\2', text, flags=re.M)
+    if not free or loads != 1 or uses != 1:
+        raise SystemExit('unexpected stock %s: glow map load or use not found' % name)
+    return text
+
+
 def main(stock_dir, new_dir):
     failures = []
     names = sorted(f[:-4] for f in os.listdir(new_dir) if f.endswith('.asm'))
     for name in names:
-        stock = Shader(listing(os.path.join(stock_dir, name + '.asm')))
+        ref = listing(os.path.join(stock_dir, name + '.asm'))
+        if name in ('SM3010.pso', 'SM3011.pso'):
+            ref = glow_rgb(name, ref)
+        stock = Shader(ref)
         new = Shader(listing(os.path.join(new_dir, name + '.asm')))
         rebuilt = name in REBUILT
         counts = range(0, 4) if rebuilt else [3]

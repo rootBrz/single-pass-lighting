@@ -37,15 +37,25 @@ constexpr uint32_t kPluginVersion = SPL_VERSION; // major * 100 + minor * 10 + p
 // Shown in the game's message menu once the interface exists (the main menu).
 const char* gPendingMessage = nullptr;
 
+// Turns single-pass lighting off for good: the debug view's F8 cannot turn it back on.
+void TurnOff() {
+    gOptimize = 0;
+    gOptimizeLocked = true;
+}
+
 // All or nothing: converted geometry needs the pass light upkeep and the light cap, so a patch another plugin took
-// first turns single-pass lighting off (gOptimize = 0 leaves every installed hook passing straight to stock).
-// ClarifyShader goes last, since only it converts geometry. The sort skip is a speed-up only.
+// first turns single-pass lighting off, every site checked before any is written. ClarifyShader goes last, since
+// only it converts geometry. The sort skip is a speed-up only.
+// gOptimize = 0 stops conversion, light upkeep and the sort skip; the Lighting30 fixes stay installed (geometry
+// already converted needs them) and also apply to the geometry stock draws with Lighting30.
 void InstallSinglePass() {
-    if (lighting::InstallPassLights() && lighting::InstallLightCap() && lighting::InstallSinglePass()) {
+    if (const char* changed = game::ChangedSite())
+        Log("Another plugin changed the %s: no patch made\n", changed);
+    else if (lighting::InstallPassLights() && lighting::InstallLightCap() && lighting::InstallSinglePass()) {
         lighting::InstallSortSkip();
         return;
     }
-    gOptimize = 0;
+    TurnOff();
     Log("Another plugin changed code single-pass lighting needs: single-pass lighting off\n");
     gPendingMessage = "Another plugin already changed code Single Pass Lighting needs. The game uses its stock "
                       "lighting; the log names the patch.";
@@ -72,7 +82,7 @@ void CheckPatches() {
             replaced.name, replaced.at, owner);
         return;
     }
-    gOptimize = 0;
+    TurnOff();
     static char text[1024];
     wsprintfA(text,
               "Another plugin replaced Single Pass Lighting's %s, which it needs. The game uses its stock lighting."
@@ -92,7 +102,7 @@ void TurnOffForOtherRenderers() {
     char other[MAX_PATH];
     if (!FindPluginContaining("ObjectTemplate", other, sizeof(other)))
         return;
-    gOptimize = 0;
+    TurnOff();
     Log("%s replaces ShadowLightShader's lighting (New Vegas Reloaded or a fork): single-pass lighting off\n", other);
 }
 
@@ -104,7 +114,7 @@ void TurnOffForOtherRenderers() {
 void RequirePlugin(const char* dll, const char* message) {
     if (GetModuleHandleA(dll))
         return;
-    gOptimize = 0;
+    TurnOff();
     Log("%s not loaded: single-pass lighting off\n", dll);
     if (!gPendingMessage)
         gPendingMessage = message;
@@ -116,7 +126,7 @@ void RequireOwnShaders() {
     const char* foreign = lighting::FindForeignShader();
     if (!foreign)
         return;
-    gOptimize = 0;
+    TurnOff();
     Log("Data\\Shaders\\Loose\\%s is missing or another mod's: single-pass lighting off\n", foreign);
     if (!gPendingMessage)
         gPendingMessage = "Another mod overwrites Single Pass Lighting's shaders, or they are missing. The game uses "

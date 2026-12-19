@@ -61,4 +61,37 @@ inline void Order(uint8_t** lights, uint32_t count, const float* bound) {
     }
 }
 
+// Stock's light rank (0x00B9DBE0): the gap from the light (its position plus the scene's light offset) to the
+// bound, in light radii. SortShadowSceneLights (0x00B70390) puts a property's lights in ascending order of it;
+// brightness plays no part.
+inline float Reach(const uint8_t* niLight, const float* bound, const float* offset) {
+    const float dx = game::NiLightPosition(niLight, 0) + offset[0] - bound[0];
+    const float dy = game::NiLightPosition(niLight, 1) + offset[1] - bound[1];
+    const float dz = game::NiLightPosition(niLight, 2) + offset[2] - bound[2];
+    return (std::sqrt(dx * dx + dy * dy + dz * dz) - bound[3]) / game::NiLightRadius(niLight);
+}
+
+// The light stock's eye environment map pass gets from a sorted list: the first active one, with the lowest Reach.
+// Stock takes the first active light in the list (0x00BB5C45, 0x00BB5039), so with the sort skipped
+// (sort_skip.cpp) it got any light. Active and list end as GetFirstActiveLight (0x00B70590): not frustum-culled,
+// its NiLight not culled, an empty item ends the list. Null if none is active.
+inline uint8_t* Nearest(const uint8_t* node, const float* bound, const float* offset) {
+    uint8_t* best = nullptr;
+    float bestReach = 0.0f;
+    for (; node; node = game::NextNode(node)) {
+        uint8_t* light = game::NodeItem<uint8_t*>(node);
+        if (!light)
+            break;
+        const uint8_t* niLight = game::LightNiLight(light);
+        if (!niLight || game::LightFrustumCulled(light) || game::NiLightCulled(niLight))
+            continue;
+        const float reach = Reach(niLight, bound, offset);
+        if (!best || reach < bestReach) {
+            best = light;
+            bestReach = reach;
+        }
+    }
+    return best;
+}
+
 } // namespace lightorder

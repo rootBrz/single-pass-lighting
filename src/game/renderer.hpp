@@ -13,5 +13,7 @@ bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights);
 void* D3DDevice();               // the renderer's IDirect3DDevice9, null before the renderer exists
 const uint8_t* CurrentPass();    // the render pass being drawn (scene.hpp), or the last one drawn
 const float* EyePosition();      // camera world position: x, y, z
+// ShadowSceneNode +0x1E4: added to a light's position where stock ranks lights (0x00B9DBE0); null before the scene.
+const float* SceneLightOffset();
 
 } // namespace game

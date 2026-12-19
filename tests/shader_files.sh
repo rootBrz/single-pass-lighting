@@ -9,7 +9,7 @@ rm -rf "$work"
 mkdir -p "$loose"
 for name in SM3000.pso SM3001.pso SM3003.pso SM3011.pso SM3002.pso SM3004.pso SM3006.pso SM3008.pso SM3009.pso \
             SM3010.pso SM3037.pso SM3000.vso SM3002.vso SM3003.vso SM3005.vso SM3025.vso SM3026.vso SM3027.vso \
-            SM3028.vso; do
+            SM3028.vso SM3029.pso; do
   printf '\000\003\376\377\037\000\000\000' >"$loose/$name" # ps_3_0-style version token, then an instruction
 done
 python3 ../tools/shaders/mark.py "$loose"/*

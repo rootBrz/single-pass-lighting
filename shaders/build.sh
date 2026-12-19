@@ -25,10 +25,10 @@ export WINEDEBUG=-all
 run() { (cd "${work}" && wine "$@" 2>/dev/null | tr -d '\r'); }
 
 # Rebuilt with the light loop: the shaders of the main Lighting30 passes the game uses.
-rebuilt=("SM3000 " "SM3001 SPECULAR" "SM3011 SPECULAR GLOW" "SM3003 HAIR")
+rebuilt=("SM3000 " "SM3001 SPECULAR" "SM3010 GLOW" "SM3011 SPECULAR GLOW" "SM3003 HAIR")
 # Converted to 3.0 as they are: they share Lighting30 passes with a rebuilt shader, and D3D9 pairs ps_3_0
 # only with vs_3_0 (found from the pass table at 0x01200EDC, pass types 0x17F-0x1C7).
-converted=(SM3002.pso SM3004.pso SM3006.pso SM3008.pso SM3009.pso SM3010.pso SM3037.pso
+converted=(SM3002.pso SM3004.pso SM3006.pso SM3008.pso SM3009.pso SM3037.pso
            SM3000.vso SM3002.vso SM3003.vso SM3005.vso)
 
 cp "${root}/shaders/lighting30.hlsl" "${work}/lighting30.hlsl"
@@ -62,6 +62,8 @@ for name in "${lodfix[@]}"; do
   run ./dis.exe "Loose/${name}" >"${work}/lodfixlist/${name}.asm"
 done
 python3 "${tools}/lodfix.py" check "${work}/stocklist" "${work}/lodfixlist"
+# Their pixel shader, reading its own zero where it read pixel c8, which nothing sets (tools/shaders/receiver_alpha.py).
+python3 "${tools}/receiver_alpha.py" "${work}/stock/SM3029.pso" "${work}/Loose/SM3029.pso"
 # The debug view's pixel shader (src/lighting/debug_view.cpp): embedded in the DLL, not installed in Loose.
 cp "${root}/shaders/debug_view.hlsl" "${work}/debug_view.hlsl"
 (cd "${work}" && WINEDLLOVERRIDES=d3dcompiler_43=n wine ./compile.exe debug_view.hlsl main ps_3_0 debug_view.pso)

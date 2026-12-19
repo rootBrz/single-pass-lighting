@@ -1,7 +1,8 @@
 // On each refresh Lighting30 GetRenderPasses also runs SortShadowSceneLights (0x00B70390): an O(n^2) sort of the
 // property's light list calling ShadowSceneLight::GetLuminanceToBound in its inner loop (3.7% of the main thread
 // in the Thorn while 1.4 refreshed every call). Its order only decides which lights a pass drops; a list that fits
-// in a pass (default light + 19) loses none, so its sort is skipped.
+// in a pass (default light + 19) loses none, so its sort is skipped. Passes whose shader reads fewer lights are
+// ordered by pass_lights.cpp instead.
 #include "lighting/sort_skip.hpp"
 
 #include "game/scene.hpp"

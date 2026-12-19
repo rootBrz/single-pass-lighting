@@ -606,7 +606,7 @@ void DebugViewFrame() {
         gDump = Dump::kDumping;
     }
     static bool f4, f8, f10, f11;
-    if (Pressed(VK_F8, f8)) {
+    if (Pressed(VK_F8, f8) && !gOptimizeLocked) {
         gOptimize = !gOptimize;
         Log("Debug view: single-pass lighting %s\n", gOptimize ? "on" : "off");
         game::ShowCornerMessage(gOptimize ? "Single Pass Lighting: on for geometry loaded from now"

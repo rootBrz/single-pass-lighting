@@ -50,20 +50,14 @@ void StockSortLights(void* property, void* bound);
 // built once from that object's row, and enabled by the row UpdateShaderDirtyFlags picks for the pass type. From 0x1CD
 // on, SelectPass (0x00C0ABD0) binds an earlier pass's object (0x1CD, 0x1CE: the one before; 0x1CF-0x1E1: two before),
 // but the enable row stays the type's own for 0x1CD-0x1D2 and 0x1DB-0x1DF: Stealth Boy refraction uploaded the wrong
-// registers or none (dark smears, missing body parts). EnableBoundPassPackets enables the bound object's row instead,
-// for the call only: a row is also another pass's map and enable row.
-using EnablePacketsFn = void(__fastcall*)(void* shader, void*, uint32_t pass);
-bool HookL30EnablePackets(EnablePacketsFn hook);
-void EnableBoundPassPackets(void* shader, uint32_t pass);
+// registers or none (dark smears, missing body parts). PatchBoundPassRow makes it pick the bound object's row instead.
+bool PatchBoundPassRow();
 
-// PresetStages' call of InitShaderConstantMaps. The eye environment map pass, 0x1C3, has a pass object of its own;
-// its vertex shader (the same as ShadowLightShader's SLS2052) reads the eye position in c40, which its row lacks.
-// AddEyePositionPacket adds it to the row before the maps are built; UpdateTransformedPosition's hook supplies the
-// value. False unless the row is stock (or ours).
-using InitConstantMapsFn = void(__fastcall*)(void* shader, void*);
-bool HookL30InitConstantMaps(InitConstantMapsFn hook);
-void StockInitConstantMaps(void* shader);
-bool AddEyePositionPacket();
+// The eye environment map pass, 0x1C3, has a pass object of its own; its vertex shader (the same as
+// ShadowLightShader's SLS2052) reads the eye position in c40, which its row lacks. PatchEyePassPackets adds it to the
+// row PresetStages stores, so the constant map built from it has c40; UpdateTransformedPosition's hook supplies the
+// value. Installed before the renderer runs PresetStages.
+bool PatchEyePassPackets();
 
 // Lighting30Shader::SetupGeometryConstants' call of UpdateTransformedPosition (a 4x4 matrix by value, the geometry).
 struct ShaderMatrix {
@@ -78,11 +72,6 @@ uint32_t CurrentPassType();
 // centre (c39).
 constexpr uint32_t kEyeEnvMapPass = 0x1C3;
 void SetEyeEnvMapPosition();
-// Actor shadow receivers, 0x1C4-0x1C7 (SM3029.pso): pixel c8.w > 0 takes the output alpha from the base texture, else
-// from the shadow alone, as ShadowLightShader's receiver (SLS2156.pso) does. Nothing in Lighting30 uploads pixel c8,
-// so the pass read whatever the previous shader left. Sets it to 0.
-constexpr uint32_t kFirstShadowReceiverPass = 0x1C4, kLastShadowReceiverPass = 0x1C7;
-void ClearShadowReceiverAlphaSwitch();
 
 // Lights per Lighting30 pass. PatchLightCap replaces the constructor's stock 5; SetLightCap changes it at run time.
 constexpr uint32_t kStockLightCap = 5;
@@ -103,7 +92,8 @@ bool PatchFogModeGate();
 // (Lighting30Shader::SelectPass loads +0x8C) over a vertex buffer packed with it: UV reads the colour and colour
 // reads 0, so the mesh draws black (Mister Handy at a distance). Stock never drew such geometry on Lighting30.
 // Binds the skinned vertex colour declaration (+0x94), as its twins 0x18D and 0x198 do.
-// The same for the shadow receiver pass 0x1C7 (skinned, vertex colours).
+// The same for the shadow receiver pass 0x1C7 and the cloak pass 0x1CF (skinned, vertex colours; a cloaked Mister
+// Handy read its UV from the colour).
 bool PatchSkinnedColorDeclaration();
 
 // The shadow caster passes pick their vertex colour declaration by colour data alone, but GetShaderDecl packs the
@@ -118,6 +108,9 @@ bool PatchShadowCasterColorTest();
 bool HookLight0Setup();
 
 // --- Patch check ---
+// The first site a patch above needs (all but the sort call's) that is no longer stock, or null: checked before
+// writing any, so a site another plugin took first leaves every one stock.
+const char* ChangedSite();
 // A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
 // call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
 // (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate, the skinned colour
