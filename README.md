@@ -55,10 +55,12 @@ start the game:
   its base texture, its normal map, its vertex colour, its ambient light, its lighting without textures, its fog
   amount, then off.
   Other geometry draws as usual. The mode shows in the corner.
-- **F7** switches single-pass lighting off and on for geometry loaded from then on: load a save or travel after
+- **F8** switches single-pass lighting off and on for geometry loaded from then on: load a save or travel after
   it to compare with stock.
 - **F11** writes every draw of the next frame to `logs/SinglePassLighting.log`: for single-pass lighting draws
   the pass, the object's name and distance, the shader constants, textures and alpha state.
+- **F4** turns the register audit on and off: while on, every draw logs the constant registers its shaders read
+  that were never set or were last set for another pass.
 
 Delete the file to turn it off.
 

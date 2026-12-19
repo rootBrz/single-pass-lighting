@@ -1,7 +1,10 @@
 #include "game/shaders.hpp"
 
+#include <d3d9.h>
+
 #include "game/addresses.hpp"
 #include "game/memory.hpp"
+#include "game/renderer.hpp"
 #include "shared/SafeWrite/SafeWrite.hpp"
 
 namespace game {
@@ -28,7 +31,7 @@ struct Patch {
     PatchKind kind;
     bool essential;
 };
-Patch gPatches[9];
+Patch gPatches[16];
 uint32_t gPatchCount;
 
 void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
@@ -122,6 +125,88 @@ void StockSortLights(void* property, void* bound) {
     reinterpret_cast<void(__thiscall*)(void*, void*)>(addr::kSortShadowSceneLights)(property, bound);
 }
 
+bool HookL30EnablePackets(EnablePacketsFn hook) {
+    if (ReadAt<uintptr_t>(addr::kL30EnablePacketsEntry) != addr::kL30EnablePackets)
+        return false;
+    HookUtils::SafeWrite32(addr::kL30EnablePacketsEntry, reinterpret_cast<uintptr_t>(hook));
+    Remember("Lighting30 UpdateShaderDirtyFlags vtable entry", addr::kL30EnablePacketsEntry,
+             reinterpret_cast<uintptr_t>(hook), PatchKind::kEntry, true);
+    return true;
+}
+
+void EnableBoundPassPackets(void* shader, uint32_t pass) {
+    const auto stock = reinterpret_cast<void(__thiscall*)(void*, uint32_t)>(addr::kL30EnablePackets);
+    if (pass < 0x1CD || pass > 0x1DF) // 0x1E0 and 0x1E1 return before the rows
+        return stock(shader, pass);
+    const uint32_t enabled = pass >= 0x1D3 && pass <= 0x1DA ? pass - 378 : pass - 376;
+    const uint32_t bound = pass <= 0x1CE ? pass - 377 : pass - 378;
+    if (enabled == bound)
+        return stock(shader, pass);
+    auto* a = reinterpret_cast<uint32_t*>(addr::kPassPacketsA);
+    auto* b = reinterpret_cast<uint32_t*>(addr::kPassPacketsB);
+    const uint32_t savedA = a[enabled], savedB = b[enabled];
+    a[enabled] = a[bound];
+    b[enabled] = b[bound];
+    stock(shader, pass);
+    a[enabled] = savedA;
+    b[enabled] = savedB;
+}
+
+bool HookL30InitConstantMaps(InitConstantMapsFn hook) {
+    if (!IsCallTo(addr::kInitConstantMapsCall, addr::kInitConstantMaps))
+        return false;
+    HookUtils::WriteRelCall(addr::kInitConstantMapsCall, hook);
+    Remember("Lighting30 constant map call", addr::kInitConstantMapsCall, reinterpret_cast<uintptr_t>(hook),
+             PatchKind::kCall, true);
+    return true;
+}
+
+void StockInitConstantMaps(void* shader) {
+    reinterpret_cast<void(__thiscall*)(void*)>(addr::kInitConstantMaps)(shader);
+}
+
+bool AddEyePositionPacket() {
+    constexpr uint32_t stock = 0x32082, eyePosition = 0x400; // packet 9, c40
+    uint32_t& row = reinterpret_cast<uint32_t*>(addr::kPassPacketsA)[kEyeEnvMapPass - 376];
+    if (row != stock && row != (stock | eyePosition))
+        return false;
+    row = stock | eyePosition;
+    return true;
+}
+
+bool HookL30UpdateTransformedPosition(UpdateTransformedPositionFn hook) {
+    if (!IsCallTo(addr::kUpdateTransformedPositionCall, addr::kUpdateTransformedPosition))
+        return false;
+    HookUtils::WriteRelCall(addr::kUpdateTransformedPositionCall, hook);
+    Remember("Lighting30 eye position call", addr::kUpdateTransformedPositionCall, reinterpret_cast<uintptr_t>(hook),
+             PatchKind::kCall, true);
+    return true;
+}
+
+void StockUpdateTransformedPosition(ShaderMatrix matrix, void* geometry) {
+    reinterpret_cast<UpdateTransformedPositionFn>(addr::kUpdateTransformedPosition)(matrix, geometry);
+}
+
+uint32_t CurrentPassType() {
+    return ReadAt<uint32_t>(addr::kCurrentPassType);
+}
+
+void SetEyeEnvMapPosition() {
+    const auto* camera = reinterpret_cast<const float*>(addr::kCameraPosition);
+    const auto* origin = reinterpret_cast<const float*>(addr::kRenderOrigin);
+    auto* data = reinterpret_cast<float*>(addr::kEyePositionData);
+    for (int i = 0; i < 3; ++i)
+        data[i] = camera[i] - origin[i];
+    data[3] = 1.0f;
+}
+
+void ClearShadowReceiverAlphaSwitch() {
+    if (auto* device = static_cast<IDirect3DDevice9*>(D3DDevice())) {
+        static const float zero[4] = {};
+        device->SetPixelShaderConstantF(8, zero, 1);
+    }
+}
+
 bool PatchLightCap(uint32_t lights) {
     if (ReadAt<uint32_t>(addr::kLightCapImmediate) != kStockLightCap)
         return false;
@@ -207,7 +292,23 @@ __attribute__((naked)) void CasterColorTest() {
         "ret");
 }
 
+// SetLight's Lighting30 branch: ShadowSceneLight +0xF4 marks a point or spot light. A null light is the default.
+void __cdecl SetLight0(uint32_t index, const uint8_t* light, float fade) {
+    using SetupFn = void(__cdecl*)(uint32_t, const uint8_t*, float);
+    const uintptr_t setup = light && light[0xF4] ? addr::kSetPointLight3x : addr::kSetDirectionalLight3x;
+    reinterpret_cast<SetupFn>(setup)(index, light, fade);
+}
+
 } // namespace
+
+bool HookLight0Setup() {
+    if (!IsCallTo(addr::kLight0Call, addr::kSetDirectionalLight3x))
+        return false;
+    HookUtils::WriteRelCall(addr::kLight0Call, &SetLight0);
+    Remember("Lighting30 light 0 setup call", addr::kLight0Call, reinterpret_cast<uintptr_t>(&SetLight0),
+             PatchKind::kCall, true);
+    return true;
+}
 
 bool PatchShadowCasterColorTest() {
     // mov edx, [ebp+0xB8]; cmp [edx+0x28], 0; push 1; mov ecx, esi; je

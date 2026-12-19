@@ -3,6 +3,12 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.4
+
+- Fixed the Stealth Boy and other cloak effects on the player and actors: dark smears across the screen and missing body parts.
+- Fixed the reflection in eyes: the eye shader read an eye position nothing set for it, and a nearby lamp or fire lit it at sun brightness.
+- Fixed coloured glow turning white, like the red goggles of a dropped NCR Ranger helmet from Physically Based Rangers.
+
 ## 1.3
 
 - Fixed robots (like Mister Handy) and some armor and clothing turning black when seen from far away.

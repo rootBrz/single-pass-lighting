@@ -15,6 +15,7 @@
 #include "game/interface.hpp"
 #include "game/renderer.hpp"
 #include "game/scene.hpp"
+#include "lighting/register_audit.hpp"
 #include "lighting/switch.hpp"
 #include "shared/SafeWrite/SafeWrite.hpp"
 #include "support/log.hpp"
@@ -298,6 +299,78 @@ uint32_t DistanceToEye(const uint8_t* geometry) {
     return static_cast<uint32_t>(_mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(dx * dx + dy * dy + dz * dz))));
 }
 
+// Refraction draws (Stealth Boy): Lighting30 0x1CC-0x1D0 and ShadowLightShader 0x1E2-0x1E4 get everything the two
+// paths could differ in: vertex constants (bone matrices), pixel constants, four textures, render states, target.
+// Passes whose frame log entry carries the full constant dump: refraction, and the eye environment map (Lighting30
+// 0x1C3, ShadowLightShader 0x24B).
+bool IsRefractionPass(uint32_t type) {
+    return (type >= 0x1CC && type <= 0x1D0) || (type >= 0x1E2 && type <= 0x1E4) || type == 0x1C3 || type == 0x24B;
+}
+
+// Bytecode of a bound shader, once per shader per frame log, to disassemble offline.
+template <typename Shader> void LogShaderCode(Shader* shader, const char* kind) {
+    static const void* seen[32];
+    static size_t count;
+    for (size_t i = 0; i < count; ++i)
+        if (seen[i] == shader)
+            return;
+    if (!shader || count == sizeof(seen) / sizeof(seen[0]))
+        return;
+    seen[count++] = shader;
+    UINT size = 0;
+    if (FAILED(shader->GetFunction(nullptr, &size)) || !size || size > 16384)
+        return;
+    static uint8_t code[16384];
+    if (FAILED(shader->GetFunction(code, &size)))
+        return;
+    Log("\n  %s %X:", kind, reinterpret_cast<uintptr_t>(shader));
+    for (UINT i = 0; i < size; ++i)
+        Log("%02X", code[i]);
+}
+
+void LogRefraction(IDirect3DDevice9* device, IDirect3DPixelShader9* ps, IDirect3DVertexShader9* vs) {
+    LogShaderCode(ps, "ps");
+    LogShaderCode(vs, "vs");
+    float v[128][4];
+    if (SUCCEEDED(device->GetVertexShaderConstantF(0, &v[0][0], 128))) {
+        Log("\n  vc:");
+        for (int i = 0; i < 128; ++i) {
+            char label[8];
+            wsprintfA(label, "%d", i);
+            LogVector(label, v[i]);
+        }
+    }
+    float p[32][4];
+    if (SUCCEEDED(device->GetPixelShaderConstantF(0, &p[0][0], 32))) {
+        Log("\n  pc:");
+        for (int i = 0; i < 32; ++i) {
+            char label[8];
+            wsprintfA(label, "%d", i);
+            LogVector(label, p[i]);
+        }
+    }
+    Log("\n ");
+    LogTexture(device, 2);
+    LogTexture(device, 3);
+    static const D3DRENDERSTATETYPE states[] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE,
+                                                D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND, D3DRS_DESTBLEND,
+                                                D3DRS_BLENDOP, D3DRS_ALPHATESTENABLE, D3DRS_ALPHAREF, D3DRS_ALPHAFUNC,
+                                                D3DRS_COLORWRITEENABLE, D3DRS_STENCILENABLE, D3DRS_FOGENABLE};
+    static const char* const names[] = {"z", "zw", "zf", "cull", "ab", "src", "dst", "op", "at", "ref", "af", "cw", "st", "fog"};
+    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); ++i) {
+        DWORD value = 0;
+        device->GetRenderState(states[i], &value);
+        Log(" %s=%u", names[i], value);
+    }
+    IDirect3DSurface9* target = nullptr;
+    if (SUCCEEDED(device->GetRenderTarget(0, &target)) && target) {
+        D3DSURFACE_DESC desc;
+        if (SUCCEEDED(target->GetDesc(&desc)))
+            Log(" rt=%X %ux%u fmt=%u", reinterpret_cast<uintptr_t>(target), desc.Width, desc.Height, desc.Format);
+        target->Release();
+    }
+}
+
 void LogDraw(IDirect3DDevice9* device, const uint8_t* pass, IDirect3DPixelShader9* ps, IDirect3DVertexShader9* vs,
              bool lighting30, UINT firstVertex) {
     const uint8_t* geometry = pass ? game::PassGeometry(pass) : nullptr;
@@ -312,13 +385,24 @@ void LogDraw(IDirect3DDevice9* device, const uint8_t* pass, IDirect3DPixelShader
             if (SUCCEEDED(device->GetPixelShaderConstantF(0, &c[0][0], 28))) {
                 Log("\n ");
                 LogVector("c1", c[1]);
+                LogVector("c2", c[2]); // emittance (SLS2042)
                 LogVector("c3", c[3]);
+                LogVector("c4", c[4]);
+                LogVector("c5", c[5]);
                 LogVector("c27", c[27]);
             }
             Log("\n ");
             LogTexture(device, 0);
             LogTexture(device, 1);
+            LogTexture(device, 3); // glow map (SLS2042)
+            DWORD blend = 0, src = 0, dst = 0;
+            device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+            device->GetRenderState(D3DRS_SRCBLEND, &src);
+            device->GetRenderState(D3DRS_DESTBLEND, &dst);
+            Log(" blend=%u src=%u dst=%u\n ", blend, src, dst);
             LogVertices(device, firstVertex, geometry);
+            if (IsRefractionPass(game::PassType(pass)))
+                LogRefraction(device, ps, vs);
         }
         Log("\n");
         return;
@@ -329,7 +413,9 @@ void LogDraw(IDirect3DDevice9* device, const uint8_t* pass, IDirect3DPixelShader
     if (SUCCEEDED(device->GetPixelShaderConstantF(0, &c[0][0], 25))) {
         LogVector("c0", c[0]);
         LogVector("c1", c[1]);
+        LogVector("c2", c[2]);
         LogVector("c3", c[3]);
+        LogVector("c4", c[4]); // glow colour (SM3011)
         LogVector("c20", c[20]);
         LogVector("c21", c[21]);
         LogVector("c22", c[22]);
@@ -344,6 +430,7 @@ void LogDraw(IDirect3DDevice9* device, const uint8_t* pass, IDirect3DPixelShader
     Log("\n ");
     LogTexture(device, 0);
     LogTexture(device, 1);
+    LogTexture(device, 6); // glow map (SM3011)
     DWORD alphaTest = 0, alphaRef = 0, alphaFunc = 0, blend = 0, src = 0, dst = 0;
     device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
     device->GetRenderState(D3DRS_ALPHAREF, &alphaRef);
@@ -401,6 +488,11 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
     const uint8_t* pass = game::CurrentPass();
     const bool lighting30 = pass && game::IsMainPass(game::PassType(pass)) && Version(ps) == kPs30 &&
                             Version(vs) == kVs30;
+    if (AuditOn()) {
+        const uint8_t* geometry = pass ? game::PassGeometry(pass) : nullptr;
+        AuditDraw(pass ? game::PassType(pass) : 0, geometry ? game::GeometryName(geometry) : nullptr,
+                  Version(ps) == kPs30, vs, ps);
+    }
     if (gDump == Dump::kDumping) {
         if (const DWORD samples = pass ? CentreSamples(device, draw) : 0)
             Log("CENTRE %u samples: ", samples);
@@ -432,14 +524,14 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
 }
 
 HRESULT __stdcall DrawPrimitive(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
-    if (!gMode && gDump != Dump::kDumping)
+    if (!gMode && gDump != Dump::kDumping && !AuditOn())
         return gDrawPrimitive(device, type, start, count);
     return Draw(device, start, [&] { return gDrawPrimitive(device, type, start, count); });
 }
 
 HRESULT __stdcall DrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT baseVertex, UINT minIndex,
                               UINT vertices, UINT start, UINT count) {
-    if (!gMode && gDump != Dump::kDumping)
+    if (!gMode && gDump != Dump::kDumping && !AuditOn())
         return gDrawIndexed(device, type, baseVertex, minIndex, vertices, start, count);
     return Draw(device, baseVertex + minIndex,
                 [&] { return gDrawIndexed(device, type, baseVertex, minIndex, vertices, start, count); });
@@ -477,7 +569,8 @@ bool Install() {
     HookUtils::SafeWrite32(reinterpret_cast<uintptr_t>(&vtable[81]), reinterpret_cast<uint32_t>(&DrawPrimitive));
     HookUtils::SafeWrite32(reinterpret_cast<uintptr_t>(&vtable[82]), reinterpret_cast<uint32_t>(&DrawIndexed));
     HookUtils::SafeWrite32(reinterpret_cast<uintptr_t>(&vtable[87]), reinterpret_cast<uint32_t>(&SetDeclaration));
-    Log("Debug view: device %X hooked. F10 cycles the view of Lighting30 draws, F11 logs the next frame\n",
+    AuditInstall(vtable);
+    Log("Debug view: device %X hooked. F4 audits registers, F10 cycles the view of Lighting30 draws, F11 logs the next frame\n",
         reinterpret_cast<uintptr_t>(device));
     return true;
 }
@@ -512,13 +605,16 @@ void DebugViewFrame() {
         Log("\n");
         gDump = Dump::kDumping;
     }
-    static bool f7, f10, f11;
-    if (Pressed(VK_F7, f7)) {
+    static bool f4, f8, f10, f11;
+    if (Pressed(VK_F8, f8)) {
         gOptimize = !gOptimize;
         Log("Debug view: single-pass lighting %s\n", gOptimize ? "on" : "off");
         game::ShowCornerMessage(gOptimize ? "Single Pass Lighting: on for geometry loaded from now"
                                           : "Single Pass Lighting: off (stock) for geometry loaded from now");
     }
+    if (Pressed(VK_F4, f4))
+        game::ShowCornerMessage(AuditToggle() ? "Single Pass Lighting: register audit on (see the log)"
+                                              : "Single Pass Lighting: register audit off");
     if (Pressed(VK_F10, f10)) {
         gMode = (gMode + 1) % kModeCount;
         char text[160];

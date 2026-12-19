@@ -30,6 +30,31 @@ constexpr uintptr_t kClarifyShader = 0x00B68880;
 constexpr uintptr_t kL30GetRenderPassesEntry = 0x010B99B0;
 constexpr uintptr_t kL30GetRenderPasses = 0x00BB4740;
 
+// Lighting30Shader::PresetStages (0x00C072C0) fills the per-pass tables below; row i belongs to the pass object at
+// 0x01200EC0 + 4i (pass type i + 376 up to 0x1CC). The first table holds the vertex constant packets (bit n + 1 for
+// packet n of the 17 at 0x01201080; packet 4 is BoneMatrix3, c52), the second the pixel packets at 0x012010C4 (bit 6
+// is the refraction power, pixel c6).
+constexpr uintptr_t kPassPacketsA = 0x01200A28;
+constexpr uintptr_t kPassPacketsB = 0x01200868;
+// PresetStages ends by calling InitShaderConstantMaps (thiscall, no arguments), which builds each pass object's constant
+// map from the first table: a packet missing from a pass's row then is missing from its map, whatever the row says later.
+constexpr uintptr_t kInitConstantMapsCall = 0x00C0ABA4;
+constexpr uintptr_t kInitConstantMaps = 0x00C06F80;
+// Lighting30Shader vtable entry of UpdateShaderDirtyFlags (thiscall, pass type, ret 4): before each draw it enables the
+// packets of one row, pass type - 376 (0x1D3-0x1DA: - 378).
+constexpr uintptr_t kL30EnablePacketsEntry = 0x010BA1F4;
+constexpr uintptr_t kL30EnablePackets = 0x00BBE120;
+
+// Lighting30Shader::SetupGeometryConstants (0x00BBEF90) calls UpdateTransformedPosition (__stdcall, a 4x4 matrix by
+// value and the geometry) for every pass but the texture effect ones; it fills the c40 packet's data with the camera
+// in the geometry's model space.
+constexpr uintptr_t kUpdateTransformedPositionCall = 0x00BBF106;
+constexpr uintptr_t kUpdateTransformedPosition = 0x00BBB890;
+constexpr uintptr_t kCurrentPassType = 0x011F91E4; // uint32, the pass being set up
+constexpr uintptr_t kCameraPosition = 0x011FA2A0;  // float[3], world
+constexpr uintptr_t kRenderOrigin = 0x011F474C;    // float[3], subtracted from every world position
+constexpr uintptr_t kEyePositionData = 0x01201370; // float[4], the c40 packet's data
+
 // SortShadowSceneLights, called from Lighting30 GetRenderPasses: thiscall (property, NiBound*), ret 4
 constexpr uintptr_t kL30SortLightsCall = 0x00BB4F0E;
 constexpr uintptr_t kSortShadowSceneLights = 0x00B70390;
@@ -54,5 +79,11 @@ constexpr uintptr_t kSkinnedColorShadowDeclaration = 0x00C0B4B9;
 // Lighting30ShaderProperty::GetRenderPasses, depth map (shadow caster) passes: mov edx, [geometry+0xB8]; cmp
 // [edx+0x28], 0 picks 0x1C9/0x1CB (colour declaration) by colour data alone.
 constexpr uintptr_t kShadowCasterColorTest = 0x00BB47E3;
+// Lighting30Shader::SetupGeometryConstants_Lights: call SetDirectionalLight3x for the pass's light 0, whatever the
+// light is. BSShaderLightingProperty::SetLight (0x00B71360) sends Lighting30 point and spot lights (ShadowSceneLight
+// +0xF4) to SetPointLight3x instead.
+constexpr uintptr_t kLight0Call = 0x00BBC109;
+constexpr uintptr_t kSetDirectionalLight3x = 0x00B70DE0;
+constexpr uintptr_t kSetPointLight3x = 0x00B71130;
 
 } // namespace addr

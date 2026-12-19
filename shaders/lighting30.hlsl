@@ -96,7 +96,9 @@ float4 main(Input input) : COLOR0 {
 
     float3 lit = diffuse + Ambient.rgb;
 #if defined(GLOW)
-    lit += GlowColor.rgb * tex2D(GlowMap, input.uv.xy).r;
+    // The glow map's colour, as ShadowLightShader (SLS2042: emittance x glow.rgb); the shipped SM3011 reads only red,
+    // which turns a red glow grey. Unclamped in both: with HDR the render target is floating point.
+    lit += GlowColor.rgb * tex2D(GlowMap, input.uv.xy).rgb;
 #endif
 #if defined(HAIR)
     float3 albedo = lerp(base.rgb, layer.rgb, layer.a) * tint;
