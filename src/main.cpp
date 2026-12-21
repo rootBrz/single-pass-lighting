@@ -34,13 +34,41 @@ namespace {
 constexpr char kPluginName[] = "Single Pass Lighting";
 constexpr uint32_t kPluginVersion = SPL_VERSION; // major * 100 + minor * 10 + patch, from VERSION (build.sh)
 
-// Shown in the game's message menu once the interface exists (the main menu).
-const char* gPendingMessage = nullptr;
+// Shown in the game's message menu once the interface exists (the main menu), then cleared.
+char gMessage[2048];
+bool gPatchesChecked;
 
-// Turns single-pass lighting off for good: the debug view's F8 cannot turn it back on.
+// Logs text and adds it to the message box; a text that no longer fits is only logged.
+void Notify(const char* text) {
+    Log("%s\n", text);
+    if (lstrlenA(gMessage) + lstrlenA(text) + 3 > static_cast<int>(sizeof(gMessage)))
+        return;
+    if (*gMessage)
+        lstrcatA(gMessage, "\n\n");
+    lstrcatA(gMessage, text);
+}
+
+// Turns single-pass lighting off for good.
 void TurnOff() {
     gOptimize = 0;
-    gOptimizeLocked = true;
+}
+
+// What another plugin put at a patch site: its DLL's name when the site leads to one.
+void DescribeOwner(const game::ReplacedPatch& site, char (&owner)[MAX_PATH]) {
+    if (!site.now)
+        lstrcpyA(owner, "unknown");
+    else if (!ModuleNameAt(site.now, owner, sizeof(owner)))
+        wsprintfA(owner, "code at 0x%08X, outside any DLL", site.now);
+}
+
+// wsprintf writes at most 1024 bytes.
+void NotifyOff(const char* what, const char* name, const char* owner) {
+    char text[1024];
+    wsprintfA(text,
+              "%s Single Pass Lighting's %s, which it needs. The game uses its stock lighting.\n\nChanged by: %s",
+              what, name, owner);
+    TurnOff();
+    Notify(text);
 }
 
 // All or nothing: converted geometry needs the pass light upkeep and the light cap, so a patch another plugin took
@@ -49,54 +77,53 @@ void TurnOff() {
 // gOptimize = 0 stops conversion, light upkeep and the sort skip; the Lighting30 fixes stay installed (geometry
 // already converted needs them) and also apply to the geometry stock draws with Lighting30.
 void InstallSinglePass() {
-    if (const char* changed = game::ChangedSite())
-        Log("Another plugin changed the %s: no patch made\n", changed);
-    else if (lighting::InstallPassLights() && lighting::InstallLightCap() && lighting::InstallSinglePass()) {
-        lighting::InstallSortSkip();
-        return;
+    game::ReplacedPatch changed;
+    if (game::ChangedSite(changed)) {
+        char owner[MAX_PATH];
+        DescribeOwner(changed, owner);
+        Log("No patch made: the code at 0x%08X is not stock\n", changed.at);
+        NotifyOff("Another plugin already changed", changed.name, owner);
+    } else if (lighting::InstallPassLights() && lighting::InstallLightCap() && lighting::InstallSinglePass()) {
+        if (!lighting::InstallSortSkip())
+            Notify("Another plugin already changed Single Pass Lighting's light list sort call. The mod works, but "
+                   "gains a little less speed.");
+    } else {
+        TurnOff();
+        Notify("Single Pass Lighting could not install all its patches. The game uses its stock lighting; the log "
+               "names the patch.");
     }
-    TurnOff();
-    Log("Another plugin changed code single-pass lighting needs: single-pass lighting off\n");
-    gPendingMessage = "Another plugin already changed code Single Pass Lighting needs. The game uses its stock "
-                      "lighting; the log names the patch.";
 }
 
-// Each patch checks its target when installed, but a plugin loading later can still replace it. Every plugin has
-// loaded by now and no geometry has, so losing a patch converted geometry needs turns single-pass lighting off
-// before anything converts. Another plugin may also call on to this one's hook; that cannot be told apart, so the
-// other patches are only logged.
+// Each patch checks its target when installed, but another plugin can still replace it while loading. Checked once, on
+// the main menu's first frame: every plugin has loaded by then and no world geometry has. Losing a patch converted
+// geometry needs turns single-pass lighting off; every loss is shown to the player. A detour that keeps this plugin's
+// hook to call on to (as Vanilla Plus Skin's does) loses nothing and is only logged.
+// shortcut: a detour that keeps the hook but never calls it is only logged too; prove the hook runs if a mod does that.
 void CheckPatches() {
     game::ReplacedPatch replaced;
-    if (!game::FindReplacedPatch(replaced)) {
-        Log("All patches intact after every plugin loaded\n");
-        return;
+    while (game::FindReplacedPatch(replaced)) {
+        char owner[MAX_PATH];
+        DescribeOwner(replaced, owner);
+        Log("The %s at 0x%08X was changed by %s\n", replaced.name, replaced.at, owner);
+        if (replaced.hook && replaced.now && replaced.now != replaced.hook && RefersTo(replaced.now, replaced.hook)) {
+            Log("It keeps this plugin's hook to call on to: nothing turned off\n");
+        } else if (replaced.essential) {
+            NotifyOff("Another plugin replaced", replaced.name, owner);
+        } else {
+            char text[1024];
+            wsprintfA(text, "Another plugin replaced Single Pass Lighting's %s. The mod still works without that part."
+                            "\n\nChanged by: %s",
+                      replaced.name, owner);
+            Notify(text);
+        }
     }
-    char owner[MAX_PATH] = "unknown";
-    if (!replaced.code)
-        wsprintfA(owner, "unknown (the value is now %u)", replaced.now);
-    else if (replaced.now && !ModuleNameAt(replaced.now, owner, sizeof(owner)))
-        wsprintfA(owner, "code at 0x%08X, outside any DLL", replaced.now);
-    if (!replaced.essential) {
-        Log("Another plugin changed the %s at 0x%08X (now %s); if it does not call on to this plugin, that part is "
-            "lost\n",
-            replaced.name, replaced.at, owner);
-        return;
-    }
-    TurnOff();
-    static char text[1024];
-    wsprintfA(text,
-              "Another plugin replaced Single Pass Lighting's %s, which it needs. The game uses its stock lighting."
-              "\n\nReplaced by: %s",
-              replaced.name, owner);
-    Log("%s (at 0x%08X)\n", text, replaced.at);
-    if (!gPendingMessage)
-        gPendingMessage = text;
 }
 
 // New Vegas Reloaded and its forks (Vegas Shaders, NVGX, ...) replace ShadowLightShader's shaders with their own
 // lighting; geometry moved to Lighting30 would lose it. They all build those shaders from a template named
 // ObjectTemplate, so any loaded plugin holding that name counts, whatever the fork is called. Checked once every
 // plugin has loaded, since one may load after this one; geometry loads later, with the world.
+// Only logged: the pair works, with single-pass lighting off.
 // shortcut: a fork that renames its object template is missed; add its marker here if one appears.
 void TurnOffForOtherRenderers() {
     char other[MAX_PATH];
@@ -115,9 +142,7 @@ void RequirePlugin(const char* dll, const char* message) {
     if (GetModuleHandleA(dll))
         return;
     TurnOff();
-    Log("%s not loaded: single-pass lighting off\n", dll);
-    if (!gPendingMessage)
-        gPendingMessage = message;
+    Notify(message);
 }
 
 // The plugin's shaders must be the ones Shader Loader loads (lighting/shader_files.cpp). Another mod's shader with
@@ -127,23 +152,33 @@ void RequireOwnShaders() {
     if (!foreign)
         return;
     TurnOff();
-    Log("Data\\Shaders\\Loose\\%s is missing or another mod's: single-pass lighting off\n", foreign);
-    if (!gPendingMessage)
-        gPendingMessage = "Another mod overwrites Single Pass Lighting's shaders, or they are missing. The game uses "
-                          "its stock lighting. Load Single Pass Lighting after the other mod; the log names the file.";
+    char text[1024];
+    wsprintfA(text,
+              "Single Pass Lighting's shader Data\\Shaders\\Loose\\%s is missing, from another version of the mod, "
+              "or overwritten by another mod. The game uses its stock lighting. Reinstall Single Pass Lighting, or "
+              "load it after the other mod.",
+              foreign);
+    Notify(text);
 }
 
 void OnMessage(NVSEMessagingInterface::Message* msg) {
-    if (msg->type == NVSEMessagingInterface::kMessage_DeferredInit) { // every plugin has loaded and patched by now
+    switch (msg->type) {
+    case NVSEMessagingInterface::kMessage_DeferredInit: // every plugin has loaded and patched by now
         RequirePlugin("Fallout Shader Loader.dll", "Single Pass Lighting requires Shader Loader, which is not "
                                                    "installed. The game uses its stock lighting.");
         RequireOwnShaders();
         TurnOffForOtherRenderers();
-        CheckPatches();
-    } else if (msg->type == NVSEMessagingInterface::kMessage_MainGameLoop) {
+        break;
+    case NVSEMessagingInterface::kMessage_MainGameLoop:
+        if (!gPatchesChecked) { // not in DeferredInit: another plugin may patch in its own handler, after this one's
+            gPatchesChecked = true;
+            CheckPatches();
+            Log("Patches checked at the main menu: single-pass lighting %s\n", gOptimize ? "on" : "off");
+        }
         lighting::DebugViewFrame();
-        if (gPendingMessage && game::ShowMessage(gPendingMessage))
-            gPendingMessage = nullptr;
+        if (*gMessage && game::ShowMessage(gMessage))
+            *gMessage = 0;
+        break;
     }
 }
 

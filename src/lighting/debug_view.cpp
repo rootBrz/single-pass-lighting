@@ -18,8 +18,10 @@
 #include "game/interface.hpp"
 #include "game/renderer.hpp"
 #include "game/scene.hpp"
+#include "game/stock_view.hpp"
 #include "lighting/register_audit.hpp"
 #include "lighting/switch.hpp"
+#include "lighting/vertex_layout.hpp"
 #include "shared/SafeWrite/SafeWrite.hpp"
 #include "support/log.hpp"
 
@@ -89,6 +91,8 @@ void* gDeclarationCaller; // the game code that set the bound vertex declaration
 IDirect3DPixelShader9* gDebugShader;
 IDirect3DQuery9* gCentreQuery; // occlusion query of the frame log's screen centre test
 volatile int gMode;
+bool gStockView;     // F8: loaded geometry shows stock lighting
+bool gStockViewUsed; // since the first F8
 volatile int gVatsDraws;      // DrawTargetToTexture calls this frame
 volatile bool gInVatsTarget;  // inside one, with a frame log running
 volatile bool gInVatsQuery;   // inside a limb query draw whose draws are being logged
@@ -566,7 +570,68 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
     return result;
 }
 
+// While one exists, geometry F8 shows with ShadowLightShader and packed without vertex colours draws with a layout
+// without them. By layout and stride, not by the pass: that can be left over from a freed geometry.
+class MatchingLayout {
+public:
+    explicit MatchingLayout(IDirect3DDevice9* device) : device_(device) {
+        if (!gStockViewUsed)
+            return;
+        IDirect3DVertexBuffer9* buffer = nullptr;
+        UINT offset = 0, stride = 0;
+        device->GetStreamSource(0, &buffer, &offset, &stride);
+        if (buffer)
+            buffer->Release();
+        if (FAILED(device->GetVertexDeclaration(&old_)) || !old_)
+            return;
+        if (IDirect3DVertexDeclaration9* layout = Find(old_, stride)) {
+            gSetDeclaration(device, layout);
+            replaced_ = true;
+        }
+    }
+    ~MatchingLayout() {
+        if (replaced_)
+            gSetDeclaration(device_, old_); // the game skips setting a declaration it set last
+        if (old_)
+            old_->Release();
+    }
+    MatchingLayout(const MatchingLayout&) = delete;
+    MatchingLayout& operator=(const MatchingLayout&) = delete;
+
+private:
+    IDirect3DVertexDeclaration9* Find(IDirect3DVertexDeclaration9* declaration, UINT stride) {
+        struct Entry {
+            IDirect3DVertexDeclaration9* from; // referenced, so its address is not reused
+            UINT stride;
+            IDirect3DVertexDeclaration9* to; // null: draws as it is
+        };
+        // shortcut: 512 pairs of layout and stride, later ones draw as they are; grow it if the log says it is full.
+        static Entry entries[512];
+        static int count;
+        for (int i = 0; i < count; ++i)
+            if (entries[i].from == declaration && entries[i].stride == stride)
+                return entries[i].to;
+        if (count == 512)
+            return nullptr;
+        Entry& entry = entries[count++];
+        entry = {declaration, stride, nullptr};
+        declaration->AddRef();
+        D3DVERTEXELEMENT9 elements[MAXD3DDECLLENGTH + 1];
+        UINT size = MAXD3DDECLLENGTH + 1;
+        if (SUCCEEDED(declaration->GetDeclaration(elements, &size)) && DropMissingColor(elements, stride))
+            device_->CreateVertexDeclaration(elements, &entry.to);
+        if (count == 512)
+            Log("Debug view: vertex layout table full\n");
+        return entry.to;
+    }
+
+    IDirect3DDevice9* device_;
+    IDirect3DVertexDeclaration9* old_ = nullptr;
+    bool replaced_ = false;
+};
+
 HRESULT __stdcall DrawPrimitive(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
+    const MatchingLayout layout(device);
     if (!gMode && gDump != Dump::kDumping && !gInVatsQuery && !AuditOn())
         return gDrawPrimitive(device, type, start, count);
     return Draw(device, start, [&] { return gDrawPrimitive(device, type, start, count); });
@@ -574,6 +639,7 @@ HRESULT __stdcall DrawPrimitive(IDirect3DDevice9* device, D3DPRIMITIVETYPE type,
 
 HRESULT __stdcall DrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT baseVertex, UINT minIndex,
                               UINT vertices, UINT start, UINT count) {
+    const MatchingLayout layout(device);
     if (!gMode && gDump != Dump::kDumping && !gInVatsQuery && !AuditOn())
         return gDrawIndexed(device, type, baseVertex, minIndex, vertices, start, count);
     return Draw(device, baseVertex + minIndex,
@@ -703,12 +769,22 @@ void DebugViewFrame() {
     }
     static bool f4, f8, f10, f11;
 
-    if (Pressed(VK_F8, f8) && !gOptimizeLocked) {
-        gOptimize = !gOptimize;
-        Log("Debug view: single-pass lighting %s\n", gOptimize ? "on" : "off");
-        game::ShowCornerMessage(gOptimize ? "Single Pass Lighting: on for geometry loaded from now"
-                                          : "Single Pass Lighting: off (stock) for geometry loaded from now");
+    game::LogBrokenLightLinks();
+    static int sinceSwitch;
+    if (Pressed(VK_F8, f8)) {
+        if (gOptimize) {
+            gStockViewUsed = true;
+            gStockView = !gStockView;
+            sinceSwitch = 0;
+            Log("Debug view: %s lighting shown\n", gStockView ? "stock" : "single-pass");
+        }
+        game::ShowCornerMessage(!gOptimize   ? "Single Pass Lighting: turned off, F8 has nothing to switch"
+                                : gStockView ? "Single Pass Lighting: showing stock lighting"
+                                             : "Single Pass Lighting: showing single-pass lighting");
     }
+    // Again twice a second or so for geometry attached since.
+    if (gStockViewUsed && sinceSwitch++ % 30 == 0)
+        game::ShowStockLighting(gStockView);
     if (Pressed(VK_F4, f4))
         game::ShowCornerMessage(AuditToggle() ? "Single Pass Lighting: register audit on (see the log)"
                                               : "Single Pass Lighting: register audit off");

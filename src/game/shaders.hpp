@@ -19,6 +19,8 @@ bool HasStockOnlyFlag(const void* property); // +0x20 0x4000: the other flag sto
 uint32_t KeptOnStockMark(const void* property);
 void SetKeptOnStockMark(void* property, uint32_t mark);
 
+// Whether stock would draw this Lighting30 geometry with ShadowLightShader: the plugin converted it.
+bool StockDrawsMultiPass(const void* property, void* geometry);
 bool IsAlphaBlended(void* geometry); // its NiAlphaProperty blends
 bool Supports30Lighting();           // the GPU runs Lighting30
 
@@ -59,19 +61,26 @@ bool PatchBoundPassRow();
 // value. Installed before the renderer runs PresetStages.
 bool PatchEyePassPackets();
 
-// Lighting30Shader::SetupGeometryConstants' call of UpdateTransformedPosition (a 4x4 matrix by value, the geometry).
+// Lighting30Shader::SetupGeometryConstants' call of UpdateTransformedPosition (a 4x4 matrix by value, the
+// geometry's world transform, at geometry + 0x68).
 struct ShaderMatrix {
     float m[16];
 };
-using UpdateTransformedPositionFn = void(__stdcall*)(ShaderMatrix matrix, void* geometry);
+using UpdateTransformedPositionFn = void(__stdcall*)(ShaderMatrix matrix, void* worldTransform);
 bool HookL30UpdateTransformedPosition(UpdateTransformedPositionFn hook);
-void StockUpdateTransformedPosition(ShaderMatrix matrix, void* geometry);
+void StockUpdateTransformedPosition(ShaderMatrix matrix, void* worldTransform);
 uint32_t CurrentPassType();
 // The eye environment map pass's c40, as ShadowLightShader gives its environment map passes (0x244-0x24B): the camera
 // minus the render origin, in the same camera-relative world space as the pass's world matrix (c8-c10) and eye
 // centre (c39).
 constexpr uint32_t kEyeEnvMapPass = 0x1C3;
 void SetEyeEnvMapPosition();
+// The other environment map passes, 0x1BD-0x1C2. ShadowLightShader scales the normal map's tilt by 0.1 (its
+// vertex shaders do) and fades the reflection with fog twice, in the shader and by the fog pass it blends over
+// everything; Lighting30 halves the tilt and fades once. MarkEnvMap sets pixel c11.y, which tells SM3024/SM3025.pso
+// (tools/shaders/env_map.py) whether the geometry of the pass being drawn must reflect as ShadowLightShader does.
+constexpr uint32_t kFirstEnvMapPass = 0x1BD; // the main lit passes are 0x17F-0x1BC
+void MarkEnvMap();
 
 // Lights per Lighting30 pass. PatchLightCap replaces the constructor's stock 5; SetLightCap changes it at run time.
 constexpr uint32_t kStockLightCap = 5;
@@ -110,22 +119,30 @@ bool PatchSilhouetteColorTest();
 // light type, as the engine's SetLight does.
 bool HookLight0Setup();
 
+// Lighting30 clamps the glow map and environment mask by the property's clamp mode; ShadowLightShader always wraps
+// them. Wraps them on the geometry it would have drawn.
+bool HookMapClamp();
+
+// Turns the alpha test off in Lighting30's skinned VATS mask passes, as ShadowLightShader's does.
+bool HookSkinnedMaskStates();
+
 // --- Patch check ---
-// The first site a patch above needs (all but the sort call's) that is no longer stock, or null: checked before
-// writing any, so a site another plugin took first leaves every one stock.
-const char* ChangedSite();
-// A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
-// call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
-// (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate, the skinned colour
-// declarations, the shadow caster and VATS silhouette colour tests); the others only cost conversion or speed when lost.
+// A patch site that holds something else than it should. now: the code it leads to (a vtable entry's or a call's
+// target), 0 if none. hook: the function this plugin's patch leads to, 0 if
+// it leads to none. essential: single-pass lighting is wrong or does nothing without it; the others cost speed or a
+// small visual fix when lost.
 struct ReplacedPatch {
     const char* name;
     uintptr_t at;
     uintptr_t now;
-    bool code;
+    uintptr_t hook;
     bool essential;
 };
-// False when every patch made is intact; otherwise the first essential one replaced, or else the first replaced.
+// Whether a site a patch above needs (all but the sort call's) is no longer stock, and the first such site: checked
+// before writing any, so a site another plugin took first leaves every one stock.
+bool ChangedSite(ReplacedPatch& changed);
+// The next patch made above that another plugin has since changed, comparing all its bytes; each is found once. False
+// when there is no new one.
 bool FindReplacedPatch(ReplacedPatch& replaced);
 
 } // namespace game

@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 
 struct Node {
     Node* next;
@@ -36,9 +37,20 @@ int main() {
     uint8_t* lights[] = {def.ssl, far.ssl, weak.ssl, none.ssl, mid.ssl, pip.ssl, strong.ssl};
     lightorder::Order(lights, 7, bound);
     assert(lights[0] == def.ssl); // default light stays first
-    assert(lights[1] == strong.ssl && lights[2] == mid.ssl && lights[3] == pip.ssl && lights[4] == weak.ssl);
+    // Dimmer does not rank: weak and strong tie and keep their input order. pip reaches the bound; mid is further.
+    assert(lights[1] == pip.ssl && lights[2] == weak.ssl && lights[3] == strong.ssl && lights[4] == mid.ssl);
     // far (out of range) and none (radius 0) both score 0; stable order keeps far first.
     assert(lights[5] == far.ssl && lights[6] == none.ssl);
+
+    // A flickering light (dimmer changing each frame) keeps its rank; a switched-off one (dimmer 0) scores 0.
+    FakeLight flick(20, 1, 100);
+    const float on = lightorder::Score(flick.ssl, bound);
+    for (float dimmer : {0.3f, 0.6f, 1.0f, 1.7f}) {
+        flick.Set(20, dimmer, 100);
+        assert(lightorder::Score(flick.ssl, bound) == on);
+    }
+    flick.Set(20, 0, 100);
+    assert(lightorder::Score(flick.ssl, bound) == 0.0f);
 
     uint8_t* few[] = {def.ssl, far.ssl, strong.ssl};
     lightorder::Order(few, 3, bound); // fits the shader: unchanged

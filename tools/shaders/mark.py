@@ -1,5 +1,5 @@
-"""Marks shader files as Single Pass Lighting's: a comment token after the version token holding "SinglePassLighting".
-Direct3D skips comments; the plugin reads the mark to tell its shaders from another mod's (src/lighting/shader_files).
+"""Marks shader files as Single Pass Lighting's: a comment token after the version token holding "SinglePassLighting" and
+the set number. Direct3D skips comments; the plugin reads the mark to tell its shaders from another mod's (src/lighting/shader_files).
 Already marked files are left alone.
 
 mark.py <shader file>...
@@ -7,7 +7,9 @@ mark.py <shader file>...
 import struct
 import sys
 
-MARK = b'SinglePassLighting'
+# The number changes when the DLL and the shaders must change together, so a mix of releases is noticed: then change it
+# in src/lighting/shader_files.cpp too. Releases up to 1.6 have none.
+MARK = b'SinglePassLighting2'
 PAYLOAD = MARK + b'\0' * (4 - len(MARK) % 4)  # whole dwords, zero-terminated
 
 

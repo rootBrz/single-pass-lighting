@@ -3,6 +3,12 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.7
+
+- Fixed shiny surfaces looking too bright.
+- Fixed reflections, hair and actor shadows looking different from vanilla.
+- Fixed a likely cause of white flickering, such as at Novac at night.
+
 ## 1.6
 
 - Fixed VATS only letting you target the eyes of actors wearing the Raider Wastehound helmet.

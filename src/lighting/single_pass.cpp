@@ -46,11 +46,14 @@ void* __fastcall ClarifyShader(void* property, void*, void* geometry, int forceS
 }
 
 // The eye environment map pass wants the camera in camera-relative world space; stock puts it in the geometry's
-// model space.
-void __stdcall UpdateTransformedPosition(game::ShaderMatrix matrix, void* geometry) {
-    game::StockUpdateTransformedPosition(matrix, geometry);
-    if (game::CurrentPassType() == game::kEyeEnvMapPass)
+// model space. The other environment map passes need to know whose reflection to draw.
+void __stdcall UpdateTransformedPosition(game::ShaderMatrix matrix, void* worldTransform) {
+    game::StockUpdateTransformedPosition(matrix, worldTransform);
+    const uint32_t pass = game::CurrentPassType();
+    if (pass == game::kEyeEnvMapPass)
         game::SetEyeEnvMapPosition();
+    else if (pass >= game::kFirstEnvMapPass && pass < game::kEyeEnvMapPass)
+        game::MarkEnvMap();
 }
 
 } // namespace
@@ -86,6 +89,14 @@ bool InstallSinglePass() {
     // Converted eyes reflected a point light at the HDR sun scale.
     if (!game::HookLight0Setup()) {
         Log("Skipped single-pass lighting: Lighting30 light 0 setup call already changed\n");
+        return false;
+    }
+    if (!game::HookMapClamp()) {
+        Log("Skipped single-pass lighting: Lighting30 glow and mask map clamp call already changed\n");
+        return false;
+    }
+    if (!game::HookSkinnedMaskStates()) {
+        Log("Skipped single-pass lighting: Lighting30 skinned VATS mask state call already changed\n");
         return false;
     }
     // Cloaked actors (Stealth Boy) draw through Lighting30's refraction passes once converted.

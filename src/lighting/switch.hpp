@@ -9,6 +9,3 @@
 // Exported, and its address logged, so a profiler can flip it in the running game and compare both in one session.
 // The light cap follows it (light_cap.hpp).
 extern "C" __declspec(dllexport) volatile uint8_t gOptimize;
-// Set when a compatibility check turns single-pass lighting off (main.cpp); the debug view's F8 then leaves gOptimize
-// alone.
-extern bool gOptimizeLocked;

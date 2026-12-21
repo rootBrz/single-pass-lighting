@@ -1,4 +1,4 @@
-// Fallout NV 1.4.0.525 addresses. Only game/*.cpp include this.
+// Fallout NV 1.4.0.525 addresses. Only game/*.cpp and main.cpp include this.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
@@ -14,15 +14,23 @@ constexpr uintptr_t kLightCap = 0x011AE60C;          // lights per Lighting30 pa
 constexpr uintptr_t kCurrentPass = 0x011F91E0;       // render pass being drawn, set by BSBatchRenderer::RenderPassImmediately (0x00B994F0)
 constexpr uintptr_t kEyePosition = 0x011FA2A0;       // camera world position (float x, y, z)
 
+constexpr uintptr_t kPlayer = 0x011DEA3C;            // PlayerCharacter*
+constexpr uintptr_t kShaderPool = 0x011F6238;        // the pool render passes come from
+
 // Functions
 constexpr uintptr_t kGameAllocate = 0x00AA13E0;        // void* __cdecl (size)
 constexpr uintptr_t kLighting30Construct = 0x00BB4540; // __thiscall (BSShaderPPLightingProperty*)
+constexpr uintptr_t kGetShader = 0x00B55560;           // BSShader* __cdecl BSShaderManager::GetShader (shader index)
+constexpr uintptr_t kClearRenderPass = 0x00BA8CD0;     // void __thiscall RenderPass: frees its light list
+constexpr uintptr_t kPoolFree = 0x00AA4060;            // void __thiscall (memory)
 constexpr uintptr_t kGetGeometryProperty = 0x00A59D30; // NiProperty* __thiscall NiAVObject (type)
 constexpr uintptr_t kCreateMessageMenu = 0x00703E80;   // bool __cdecl Interface::CreateMessageMenu(text, ...)
 constexpr uintptr_t kShowCornerMessage = 0x007052F0;   // bool __cdecl Interface::ShowMessage (text, emotion, icon, sound, seconds, to front)
 
 // BSShaderPPLightingProperty::ClarifyShader, vtable slot 44
 constexpr uintptr_t kPPLightingVtable = 0x010AE0D0;
+constexpr uintptr_t kLighting30Vtable = 0x010B9910; // Lighting30ShaderProperty
+constexpr uintptr_t kSceneLightVtable = 0x010B7EB8; // ShadowSceneLight
 constexpr uintptr_t kClarifyShaderEntry = 0x010AE180;
 constexpr uintptr_t kClarifyShader = 0x00B68880;
 
@@ -45,8 +53,8 @@ constexpr uintptr_t kEyePassPacketsStore = 0x00C099AC;
 constexpr uintptr_t kPassRowDefault = 0x00BBE213;
 
 // Lighting30Shader::SetupGeometryConstants (0x00BBEF90) calls UpdateTransformedPosition (__stdcall, a 4x4 matrix by
-// value and the geometry) for every pass but the texture effect ones; it fills the c40 packet's data with the camera
-// in the geometry's model space.
+// value and the geometry's world transform) for every pass but the texture effect ones; it fills the c40 packet's
+// data with the camera in the geometry's model space.
 constexpr uintptr_t kUpdateTransformedPositionCall = 0x00BBF106;
 constexpr uintptr_t kUpdateTransformedPosition = 0x00BBB890;
 constexpr uintptr_t kCurrentPassType = 0x011F91E4; // uint32, the pass being set up
@@ -90,5 +98,22 @@ constexpr uintptr_t kSilhouetteColorTest = 0x00BB4910;
 constexpr uintptr_t kLight0Call = 0x00BBC109;
 constexpr uintptr_t kSetDirectionalLight3x = 0x00B70DE0;
 constexpr uintptr_t kSetPointLight3x = 0x00B71130;
+// Pixel c21.w, the light 0 colour's fourth value: both setters write it, and no Lighting30 pixel shader reads it.
+constexpr uintptr_t kLight0ColorW = 0x01201C8C;
+// Pixel c11.y: Lighting30 fills only z and w of the constant, and no stock Lighting30 pixel shader reads y.
+constexpr uintptr_t kEnvMapDataY = 0x01201BE4;
+// Lighting30's glow map (0x00C0BAE0) and environment mask (0x00C0BC90) binders: call SetStageClamp, thiscall (texture
+// stage, shader property), ret 8, which gives the stage the property's clamp mode.
+constexpr uintptr_t kGlowMapClampCall = 0x00C0BB0E;
+constexpr uintptr_t kEnvMaskClampCall = 0x00C0BCD2;
+constexpr uintptr_t kSetStageClamp = 0x00BB9640;
+constexpr uintptr_t kStageSetClampMode = 0x00E7DE90; // void __thiscall NiD3DTextureStage (mode)
+// Lighting30Shader's pass setup: the call that adds render state 0xA8 (colour write) to the skinned VATS mask passes
+// 0x1D5 and 0x1D6. void __thiscall NiD3DRenderStateGroup (state, value, save), the pass's group in ecx.
+constexpr uintptr_t kSkinnedMaskStateCall = 0x00C07C26;
+constexpr uintptr_t kSkinnedMaskColorStateCall = 0x00C07CF8;
+constexpr uintptr_t kSetPassRenderState = 0x00E7F430;
+// Set with bloom (HDR off): ClarifyShader then draws decals and alpha-blended geometry with Lighting30 itself.
+constexpr uintptr_t kStockDrawsDecals30 = 0x011F9422;
 
 } // namespace addr

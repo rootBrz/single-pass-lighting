@@ -19,7 +19,10 @@ namespace lightorder {
 
 constexpr uint32_t kShaderLights = 4; // default light + the 3 point lights a stock shader reads
 
-// Diffuse luminance x dimmer x falloff at the bound's nearest point; 0 if out of range. Bound: centre, radius.
+// Diffuse luminance x falloff at the bound's nearest point; 0 if out of range or switched off (dimmer 0). Bound: centre,
+// radius. The dimmer only counts as on or off: flickering lights change it every frame, and ranking by it made two
+// near-equal lights swap places frame to frame, so a shader that reads 3 lights flickered.
+// shortcut: a dim light outranks nothing it should not but may outrank a brighter far one; weigh a smoothed dimmer if it matters.
 inline float Score(const uint8_t* shadowSceneLight, const float* bound) {
     const uint8_t* light = game::LightNiLight(shadowSceneLight);
     if (!light)
@@ -38,7 +41,7 @@ inline float Score(const uint8_t* shadowSceneLight, const float* bound) {
         return 0.0f;
     const float luminance = 0.3f * game::NiLightDiffuse(light, 0) + 0.59f * game::NiLightDiffuse(light, 1) +
                             0.11f * game::NiLightDiffuse(light, 2);
-    return game::NiLightDimmer(light) * luminance * falloff;
+    return game::NiLightDimmer(light) > 0.0f ? luminance * falloff : 0.0f;
 }
 
 // Stable sort of lights[1..count-1] by descending score; lights[0] (the default light) stays first.

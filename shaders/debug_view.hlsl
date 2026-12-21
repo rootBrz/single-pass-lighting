@@ -21,7 +21,7 @@ sampler2D NormalMap : register(s1);
 // lighting30.hlsl's inputs.
 struct Input {
     float4 uv : TEXCOORD0;
-    float4 color : COLOR0;
+    float4 color : COLOR0_centroid;
     float3 normal : TEXCOORD5_centroid;
     float4 fog : TEXCOORD7_centroid;
 };
@@ -34,7 +34,7 @@ float4 main(Input input) : COLOR0 {
     // The default light (the sun outdoors) on the vertex normal: both in object space.
     float3 sun = Toggles.x > 0 ? saturate(dot(normalize(input.normal), DefaultLightDir.xyz)) * DefaultLightColor.rgb : 0;
     float3 rgb = WeightsA.x * PassColor.rgb + WeightsA.y * base.rgb + WeightsA.z * tex2D(NormalMap, input.uv.xy).rgb +
-                 WeightsA.w * input.color.rgb + WeightsB.x * Ambient.rgb + WeightsB.y * (Ambient.rgb + sun) +
+                 WeightsA.w * saturate(input.color.rgb) + WeightsB.x * Ambient.rgb + WeightsB.y * (Ambient.rgb + sun) +
                  WeightsB.z * input.fog.w;
     return float4(rgb, base.a * AlphaFog.x);
 }

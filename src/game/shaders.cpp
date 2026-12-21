@@ -2,6 +2,7 @@
 
 #include "game/addresses.hpp"
 #include "game/memory.hpp"
+#include "game/scene.hpp"
 #include "shared/SafeWrite/SafeWrite.hpp"
 
 namespace game {
@@ -24,15 +25,21 @@ enum class PatchKind : uint8_t { kEntry, kCall, kValue };
 struct Patch {
     const char* name;
     uintptr_t at;
-    uintptr_t expected;
+    uintptr_t hook; // what a vtable entry or call leads to; 0 for changed values and code
     PatchKind kind;
     bool essential;
+    bool reported;
+    uint8_t size;
+    uint8_t bytes[31]; // the whole patch as written
 };
-Patch gPatches[16];
+Patch gPatches[22];
 uint32_t gPatchCount;
 
-void Remember(const char* name, uintptr_t at, uintptr_t expected, PatchKind kind, bool essential) {
-    gPatches[gPatchCount++] = {name, at, expected, kind, essential};
+// Call once the patch is written: its bytes are what FindReplacedPatch compares with.
+void Remember(const char* name, uintptr_t at, uint8_t size, uintptr_t hook, PatchKind kind, bool essential) {
+    Patch& patch = gPatches[gPatchCount++];
+    patch = {name, at, hook, kind, essential, false, size, {}};
+    memcpy(patch.bytes, reinterpret_cast<const void*>(at), size);
 }
 
 template <size_t N> bool Holds(uintptr_t at, const uint8_t (&bytes)[N]) {
@@ -116,8 +123,8 @@ bool HookClarifyShader(ClarifyShaderFn hook) {
     if (ReadAt<uintptr_t>(addr::kClarifyShaderEntry) != addr::kClarifyShader)
         return false;
     HookUtils::SafeWrite32(addr::kClarifyShaderEntry, reinterpret_cast<uintptr_t>(hook));
-    Remember("ClarifyShader vtable entry", addr::kClarifyShaderEntry, reinterpret_cast<uintptr_t>(hook),
-             PatchKind::kEntry, false);
+    Remember("ClarifyShader vtable entry", addr::kClarifyShaderEntry, 4, reinterpret_cast<uintptr_t>(hook),
+             PatchKind::kEntry, true);
     return true;
 }
 
@@ -130,7 +137,7 @@ bool HookL30GetRenderPasses(GetRenderPassesFn hook) {
     if (ReadAt<uintptr_t>(addr::kL30GetRenderPassesEntry) != addr::kL30GetRenderPasses)
         return false;
     HookUtils::SafeWrite32(addr::kL30GetRenderPassesEntry, reinterpret_cast<uintptr_t>(hook));
-    Remember("Lighting30 GetRenderPasses vtable entry", addr::kL30GetRenderPassesEntry,
+    Remember("Lighting30 GetRenderPasses vtable entry", addr::kL30GetRenderPassesEntry, 4,
              reinterpret_cast<uintptr_t>(hook), PatchKind::kEntry, true);
     return true;
 }
@@ -145,7 +152,8 @@ bool HookL30SortLights(SortLightsFn hook) {
     if (!IsCallTo(addr::kL30SortLightsCall, addr::kSortShadowSceneLights))
         return false;
     HookUtils::WriteRelCall(addr::kL30SortLightsCall, hook);
-    Remember("light list sort call", addr::kL30SortLightsCall, reinterpret_cast<uintptr_t>(hook), PatchKind::kCall, false);
+    Remember("light list sort call", addr::kL30SortLightsCall, 5, reinterpret_cast<uintptr_t>(hook), PatchKind::kCall,
+             false);
     return true;
 }
 
@@ -181,7 +189,7 @@ bool PatchBoundPassRow() {
         return false;
     HookUtils::WriteRelCall(addr::kPassRowDefault, reinterpret_cast<uintptr_t>(&BoundPassRow));
     HookUtils::SafeWrite8(addr::kPassRowDefault + 5, 0x90);
-    Remember("Lighting30 pass packet row", addr::kPassRowDefault, reinterpret_cast<uintptr_t>(&BoundPassRow),
+    Remember("Lighting30 pass packet row", addr::kPassRowDefault, 6, reinterpret_cast<uintptr_t>(&BoundPassRow),
              PatchKind::kCall, true);
     return true;
 }
@@ -198,7 +206,7 @@ bool PatchEyePassPackets() {
     if (!Holds(addr::kEyePassPacketsStore, kStockEyePassPackets))
         return false;
     HookUtils::SafeWrite32(addr::kEyePassPacketsStore + 6, kEyePassPackets);
-    Remember("Lighting30 eye pass packets", addr::kEyePassPacketsStore + 6, kEyePassPackets, PatchKind::kValue, true);
+    Remember("Lighting30 eye pass packets", addr::kEyePassPacketsStore + 6, 4, 0, PatchKind::kValue, true);
     return true;
 }
 
@@ -206,13 +214,13 @@ bool HookL30UpdateTransformedPosition(UpdateTransformedPositionFn hook) {
     if (!IsCallTo(addr::kUpdateTransformedPositionCall, addr::kUpdateTransformedPosition))
         return false;
     HookUtils::WriteRelCall(addr::kUpdateTransformedPositionCall, hook);
-    Remember("Lighting30 eye position call", addr::kUpdateTransformedPositionCall, reinterpret_cast<uintptr_t>(hook),
-             PatchKind::kCall, true);
+    Remember("Lighting30 eye position call", addr::kUpdateTransformedPositionCall, 5,
+             reinterpret_cast<uintptr_t>(hook), PatchKind::kCall, true);
     return true;
 }
 
-void StockUpdateTransformedPosition(ShaderMatrix matrix, void* geometry) {
-    reinterpret_cast<UpdateTransformedPositionFn>(addr::kUpdateTransformedPosition)(matrix, geometry);
+void StockUpdateTransformedPosition(ShaderMatrix matrix, void* worldTransform) {
+    reinterpret_cast<UpdateTransformedPositionFn>(addr::kUpdateTransformedPosition)(matrix, worldTransform);
 }
 
 uint32_t CurrentPassType() {
@@ -233,7 +241,7 @@ bool PatchLightCap(uint32_t lights) {
         return false;
     HookUtils::SafeWrite32(addr::kLightCapImmediate, lights);
     HookUtils::SafeWrite32(addr::kLightCap, lights);
-    Remember("Lighting30 light cap", addr::kLightCapImmediate, lights, PatchKind::kValue, true);
+    Remember("Lighting30 light cap", addr::kLightCapImmediate, 4, 0, PatchKind::kValue, true);
     return true;
 }
 
@@ -241,8 +249,7 @@ bool PatchMaterialAlphaUpload() {
     if (ReadAt<uint16_t>(addr::kMaterialAlphaUploadJump) != kJnzUpload)
         return false;
     HookUtils::SafeWrite8(addr::kMaterialAlphaUploadJump, 0xEB); // jmp: always upload
-    Remember("Lighting30 material alpha upload", addr::kMaterialAlphaUploadJump,
-             ReadAt<uintptr_t>(addr::kMaterialAlphaUploadJump), PatchKind::kValue, true);
+    Remember("Lighting30 material alpha upload", addr::kMaterialAlphaUploadJump, 2, 0, PatchKind::kValue, true);
     return true;
 }
 
@@ -265,8 +272,7 @@ bool PatchFogModeGate() {
     if (!Holds(addr::kMaterialAlphaFogMode, kStockFogMode))
         return false;
     HookUtils::SafeWriteBuf(addr::kMaterialAlphaFogMode, kGated, sizeof(kGated));
-    Remember("Lighting30 fog mode gate", addr::kMaterialAlphaFogMode, ReadAt<uintptr_t>(addr::kMaterialAlphaFogMode),
-             PatchKind::kValue, true);
+    Remember("Lighting30 fog mode gate", addr::kMaterialAlphaFogMode, sizeof(kGated), 0, PatchKind::kValue, true);
     return true;
 }
 
@@ -280,7 +286,7 @@ bool PatchSkinnedColorDeclaration() {
                                      addr::kSkinnedColorCloakDeclaration};
     for (const uintptr_t at : kSites) {
         HookUtils::SafeWriteBuf(at + 2, &kSkinnedColor, 1);
-        Remember("Lighting30 skinned vertex colour declaration", at, ReadAt<uintptr_t>(at), PatchKind::kValue, true);
+        Remember("Lighting30 skinned vertex colour declaration", at, 6, 0, PatchKind::kValue, true);
     }
     return true;
 }
@@ -313,20 +319,112 @@ __attribute__((naked)) void SilhouetteColorTest() {
         "ret");
 }
 
+} // namespace
+
+// Whether ClarifyShader would have left this Lighting30 geometry on ShadowLightShader, which limits specular per pass
+// and fades reflections with fog twice. It puts flag 18 on Lighting30 itself, and flag 11 (parallax) either there or on
+// another shader index, which this plugin does not convert.
+bool StockDrawsMultiPass(const void* property, void* geometry) {
+    const uint32_t flags = Read<uint32_t>(property, 0x20);
+    const bool decal = flags & 0x0C000000; // flags 26 and 27
+    return !(flags & 0x00040800) && !IsAlphaBlended(geometry) &&
+           !(decal && ReadAt<uint8_t>(addr::kStockDrawsDecals30));
+}
+
+namespace {
+
 // SetLight's Lighting30 branch: ShadowSceneLight +0xF4 marks a point or spot light. A null light is the default.
-void __cdecl SetLight0(uint32_t index, const uint8_t* light, float fade) {
+// In the main passes c21.w then tells shaders/lighting30.hlsl whether to limit the specular (negative: yes).
+void __cdecl SetLight0(uint32_t index, const uint8_t* light, float fade, const void* pass, const void* property)
+    asm("SplSetLight0");
+__attribute__((used)) void __cdecl SetLight0(uint32_t index, const uint8_t* light, float fade, const void* pass,
+                                             const void* property) {
     using SetupFn = void(__cdecl*)(uint32_t, const uint8_t*, float);
     const uintptr_t setup = light && light[0xF4] ? addr::kSetPointLight3x : addr::kSetDirectionalLight3x;
     reinterpret_cast<SetupFn>(setup)(index, light, fade);
+    if (Read<uint16_t>(pass, 4) < kFirstEnvMapPass && StockDrawsMultiPass(property, Read<void*>(pass, 0)))
+        *reinterpret_cast<float*>(addr::kLight0ColorW) = -1.0f;
+}
+
+// Adds the caller's render pass (edi) and shader property (ebp) to the three arguments of the call it replaces.
+__attribute__((naked)) void Light0Thunk() {
+    asm("pushl %ebp\n\t"
+        "pushl %edi\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "pushl 20(%esp)\n\t"
+        "call SplSetLight0\n\t"
+        "addl $20, %esp\n\t"
+        "ret");
 }
 
 } // namespace
 
+namespace {
+
+constexpr uint32_t kWrapBoth = 3; // NiTexturingProperty::WRAP_S_WRAP_T
+
+// ShadowLightShader binds the glow map and the environment mask without a clamp mode: their stages keep the wrap mode
+// they were made with. Runs while the current pass is drawn (Lighting30Shader::SetupGeometryTextures, 0x00BBE650).
+void __fastcall SetMapClamp(void* shader, void*, void* stage, void* property) {
+    if (StockDrawsMultiPass(property, Read<void*>(ReadAt<const void*>(addr::kCurrentPass), 0)))
+        reinterpret_cast<void(__thiscall*)(void*, uint32_t)>(addr::kStageSetClampMode)(stage, kWrapBoth);
+    else
+        reinterpret_cast<void(__thiscall*)(void*, void*, void*)>(addr::kSetStageClamp)(shader, stage, property);
+}
+
+} // namespace
+
+bool HookMapClamp() {
+    constexpr uintptr_t kSites[2] = {addr::kGlowMapClampCall, addr::kEnvMaskClampCall};
+    for (const uintptr_t at : kSites)
+        if (!IsCallTo(at, addr::kSetStageClamp))
+            return false;
+    for (const uintptr_t at : kSites) {
+        HookUtils::WriteRelCall(at, reinterpret_cast<uintptr_t>(&SetMapClamp));
+        Remember("Lighting30 glow and mask map clamp call", at, 5, reinterpret_cast<uintptr_t>(&SetMapClamp),
+                 PatchKind::kCall, false);
+    }
+    return true;
+}
+
+namespace {
+
+// ShadowLightShader's skinned VATS mask pass (8) turns the alpha test off as it is bound, after the alpha-tested list
+// has turned it on: an actor with only alpha-tested meshes (feral ghoul, cazador) is masked without its cut-outs.
+void __fastcall SetSkinnedMaskState(void* group, void*, uint32_t state, uint32_t value, int save) {
+    constexpr uint32_t kAlphaTestEnable = 15;
+    auto set = reinterpret_cast<void(__thiscall*)(void*, uint32_t, uint32_t, int)>(addr::kSetPassRenderState);
+    set(group, state, value, save);
+    set(group, kAlphaTestEnable, 0, 1);
+}
+
+} // namespace
+
+bool HookSkinnedMaskStates() {
+    constexpr uintptr_t kSites[2] = {addr::kSkinnedMaskStateCall, addr::kSkinnedMaskColorStateCall};
+    for (const uintptr_t at : kSites)
+        if (!IsCallTo(at, addr::kSetPassRenderState))
+            return false;
+    for (const uintptr_t at : kSites) {
+        HookUtils::WriteRelCall(at, reinterpret_cast<uintptr_t>(&SetSkinnedMaskState));
+        Remember("Lighting30 skinned VATS mask state call", at, 5, reinterpret_cast<uintptr_t>(&SetSkinnedMaskState),
+                 PatchKind::kCall, false);
+    }
+    return true;
+}
+
+void MarkEnvMap() {
+    void* geometry = Read<void*>(ReadAt<const void*>(addr::kCurrentPass), 0);
+    *reinterpret_cast<float*>(addr::kEnvMapDataY) =
+        StockDrawsMultiPass(GeometryShaderProperty(static_cast<const uint8_t*>(geometry)), geometry) ? 1.0f : 0.0f;
+}
+
 bool HookLight0Setup() {
     if (!IsCallTo(addr::kLight0Call, addr::kSetDirectionalLight3x))
         return false;
-    HookUtils::WriteRelCall(addr::kLight0Call, &SetLight0);
-    Remember("Lighting30 light 0 setup call", addr::kLight0Call, reinterpret_cast<uintptr_t>(&SetLight0),
+    HookUtils::WriteRelCall(addr::kLight0Call, reinterpret_cast<uintptr_t>(&Light0Thunk));
+    Remember("Lighting30 light 0 setup call", addr::kLight0Call, 5, reinterpret_cast<uintptr_t>(&Light0Thunk),
              PatchKind::kCall, true);
     return true;
 }
@@ -337,7 +435,7 @@ bool PatchShadowCasterColorTest() {
         return false;
     HookUtils::WriteRelCall(addr::kShadowCasterColorTest, reinterpret_cast<uintptr_t>(&CasterColorTest));
     HookUtils::SafeWriteBuf(addr::kShadowCasterColorTest + 5, kNops, sizeof(kNops));
-    Remember("Lighting30 shadow caster colour test", addr::kShadowCasterColorTest,
+    Remember("Lighting30 shadow caster colour test", addr::kShadowCasterColorTest, 10,
              reinterpret_cast<uintptr_t>(&CasterColorTest), PatchKind::kCall, true);
     return true;
 }
@@ -348,7 +446,7 @@ bool PatchSilhouetteColorTest() {
         return false;
     HookUtils::WriteRelCall(addr::kSilhouetteColorTest, reinterpret_cast<uintptr_t>(&SilhouetteColorTest));
     HookUtils::SafeWriteBuf(addr::kSilhouetteColorTest + 5, kNops, sizeof(kNops));
-    Remember("Lighting30 VATS silhouette colour test", addr::kSilhouetteColorTest,
+    Remember("Lighting30 VATS silhouette colour test", addr::kSilhouetteColorTest, 16,
              reinterpret_cast<uintptr_t>(&SilhouetteColorTest), PatchKind::kCall, true);
     return true;
 }
@@ -357,50 +455,62 @@ void SetLightCap(uint32_t lights) {
     HookUtils::SafeWrite32(addr::kLightCap, lights);
 }
 
-const char* ChangedSite() {
-    if (ReadAt<uintptr_t>(addr::kL30GetRenderPassesEntry) != addr::kL30GetRenderPasses)
-        return "Lighting30 GetRenderPasses vtable entry";
-    if (ReadAt<uint32_t>(addr::kLightCapImmediate) != kStockLightCap)
-        return "Lighting30 light cap";
-    if (ReadAt<uint16_t>(addr::kMaterialAlphaUploadJump) != kJnzUpload)
-        return "Lighting30 c3 upload code";
-    if (!Holds(addr::kMaterialAlphaFogMode, kStockFogMode))
-        return "Lighting30 fog mode code";
-    if (!Holds(addr::kSkinnedColorPassDeclaration, kStockMainPassDeclaration) ||
-        !Holds(addr::kSkinnedColorShadowDeclaration, kStockShadowPassDeclaration) ||
-        !Holds(addr::kSkinnedColorCloakDeclaration, kStockCloakPassDeclaration))
-        return "Lighting30 skinned vertex colour declaration code";
-    if (!Holds(addr::kShadowCasterColorTest, kStockCasterColorTest))
-        return "Lighting30 shadow caster colour test";
-    if (!Holds(addr::kSilhouetteColorTest, kStockSilhouetteColorTest))
-        return "Lighting30 VATS silhouette colour test";
-    if (!IsCallTo(addr::kLight0Call, addr::kSetDirectionalLight3x))
-        return "Lighting30 light 0 setup call";
-    if (!Holds(addr::kPassRowDefault, kStockPassRow))
-        return "Lighting30 pass packet row code";
-    if (!Holds(addr::kEyePassPacketsStore, kStockEyePassPackets))
-        return "Lighting30 eye pass packet store";
-    if (!IsCallTo(addr::kUpdateTransformedPositionCall, addr::kUpdateTransformedPosition))
-        return "Lighting30 eye position call";
-    if (ReadAt<uintptr_t>(addr::kClarifyShaderEntry) != addr::kClarifyShader)
-        return "ClarifyShader vtable entry";
-    return nullptr;
+bool ChangedSite(ReplacedPatch& changed) {
+    const auto entry = [&](const char* name, uintptr_t at, uintptr_t stock) {
+        changed = {name, at, ReadAt<uintptr_t>(at), 0, true};
+        return changed.now != stock;
+    };
+    const auto call = [&](const char* name, uintptr_t at, uintptr_t stock) {
+        changed = {name, at, BranchTarget(at), 0, true};
+        return !IsCallTo(at, stock);
+    };
+    const auto code = [&](const char* name, uintptr_t at, const auto& stock) {
+        changed = {name, at, BranchTarget(at), 0, true};
+        return !Holds(at, stock);
+    };
+    const auto value = [&](const char* name, uintptr_t at, auto stock) {
+        changed = {name, at, 0, 0, true};
+        return ReadAt<decltype(stock)>(at) != stock;
+    };
+    return entry("Lighting30 GetRenderPasses vtable entry", addr::kL30GetRenderPassesEntry,
+                 addr::kL30GetRenderPasses) ||
+           value("Lighting30 light cap", addr::kLightCapImmediate, kStockLightCap) ||
+           value("Lighting30 material alpha upload", addr::kMaterialAlphaUploadJump, kJnzUpload) ||
+           code("Lighting30 fog mode code", addr::kMaterialAlphaFogMode, kStockFogMode) ||
+           code("Lighting30 skinned vertex colour declaration", addr::kSkinnedColorPassDeclaration,
+                kStockMainPassDeclaration) ||
+           code("Lighting30 skinned vertex colour declaration", addr::kSkinnedColorShadowDeclaration,
+                kStockShadowPassDeclaration) ||
+           code("Lighting30 skinned vertex colour declaration", addr::kSkinnedColorCloakDeclaration,
+                kStockCloakPassDeclaration) ||
+           code("Lighting30 shadow caster colour test", addr::kShadowCasterColorTest, kStockCasterColorTest) ||
+           code("Lighting30 VATS silhouette colour test", addr::kSilhouetteColorTest, kStockSilhouetteColorTest) ||
+           call("Lighting30 light 0 setup call", addr::kLight0Call, addr::kSetDirectionalLight3x) ||
+           call("Lighting30 glow map clamp call", addr::kGlowMapClampCall, addr::kSetStageClamp) ||
+           call("Lighting30 mask map clamp call", addr::kEnvMaskClampCall, addr::kSetStageClamp) ||
+           call("Lighting30 skinned VATS mask state call", addr::kSkinnedMaskStateCall, addr::kSetPassRenderState) ||
+           call("Lighting30 skinned VATS mask state call", addr::kSkinnedMaskColorStateCall,
+                addr::kSetPassRenderState) ||
+           code("Lighting30 pass packet row", addr::kPassRowDefault, kStockPassRow) ||
+           code("Lighting30 eye pass packets", addr::kEyePassPacketsStore, kStockEyePassPackets) ||
+           call("Lighting30 eye position call", addr::kUpdateTransformedPositionCall,
+                addr::kUpdateTransformedPosition) ||
+           entry("ClarifyShader vtable entry", addr::kClarifyShaderEntry, addr::kClarifyShader);
 }
 
 bool FindReplacedPatch(ReplacedPatch& replaced) {
-    bool found = false;
     for (uint32_t i = 0; i < gPatchCount; ++i) {
-        const Patch& patch = gPatches[i];
-        const uintptr_t now =
-            patch.kind == PatchKind::kCall ? BranchTarget(patch.at) : ReadAt<uintptr_t>(patch.at);
-        if (now == patch.expected || (found && !patch.essential))
+        Patch& patch = gPatches[i];
+        if (patch.reported || !memcmp(patch.bytes, reinterpret_cast<const void*>(patch.at), patch.size))
             continue;
-        replaced = {patch.name, patch.at, now, patch.kind != PatchKind::kValue, patch.essential};
-        found = true;
-        if (patch.essential)
-            break;
+        patch.reported = true;
+        const uintptr_t now = patch.kind == PatchKind::kEntry  ? ReadAt<uintptr_t>(patch.at)
+                              : patch.kind == PatchKind::kCall ? BranchTarget(patch.at)
+                                                               : 0;
+        replaced = {patch.name, patch.at, now, patch.hook, patch.essential};
+        return true;
     }
-    return found;
+    return false;
 }
 
 } // namespace game

@@ -10,7 +10,7 @@ import numpy as np
 
 _DEFAULT_SEMANTIC = {'dcl': 'color', 'dcl_weight': 'blendweight', 'dcl_blend': 'blendindices'}
 _SWIZ = {'x': 0, 'y': 1, 'z': 2, 'w': 3, 'r': 0, 'g': 1, 'b': 2, 'a': 3}
-_SRC = re.compile(r'^(-?)(\|?)([a-zA-Z]+)(\d*)(?:\[([^\]]+)\])?(?:\.([xyzw]+))?\|?$')
+_SRC = re.compile(r'^(-?)(\|?)([a-zA-Z]+)(\d*)(?:\[([^\]]+)\])?(_abs)?(?:\.([xyzw]+))?\|?$')
 
 
 def _parse_src(text):
@@ -23,7 +23,8 @@ def _parse_src(text):
     m = _SRC.match(text)
     if not m:
         raise ValueError('source: ' + text)
-    neg, ab, file, index, rel, sw = m.groups()
+    neg, bar, file, index, rel, suffix, sw = m.groups()
+    ab = bar or suffix  # |r3.w| or, from newer Wine, r3_abs.w
     if rel:
         raise ValueError('relative source not supported: ' + text)
     return dict(neg=bool(neg), abs=bool(ab), file=file, index=int(index) if index else 0, rel=None, swiz=_swiz(sw))
@@ -94,6 +95,8 @@ class Shader:
         regs = {}
         for reg, sem in self.inputs.items():
             regs[reg] = np.array(inputs[sem], dtype=np.float64).reshape(n, 4)
+            if self.kind == 'ps' and self.major < 3 and reg[0] == 'v':
+                regs[reg] = np.clip(regs[reg], 0.0, 1.0)  # Direct3D 9 clamps colour inputs before ps_3_0
         killed = np.zeros(n, dtype=bool)
         out = {}
 

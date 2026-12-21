@@ -38,11 +38,15 @@ Install the archive from [Releases](../../releases) with a mod manager, or extra
   [Vegas Shaders](https://www.nexusmods.com/newvegas/mods/100538) and [NVGX](https://github.com/Jyggalag999/NVGX).
   They relight `ShadowLightShader`, which this plugin moves geometry off. The plugin detects them and turns itself
   off.
-- **Other shader mods:** a mod that replaces one of this mod's shaders turns single-pass lighting off.
-- **Other NVSE plugins:** if another plugin changes code this one needs, before or after it loads, single-pass
-  lighting turns off and the message names that plugin's DLL.
+- **Other shader mods:** a mod that replaces one of this mod's shaders turns single-pass lighting off. So do shaders
+  left over from another version of this mod.
+- **Other NVSE plugins:** if another plugin changes code this one needs, single-pass lighting turns off, and the
+  message names that plugin's DLL when it can be found. If only a small part is lost, the mod stays on and the
+  message says which part. A plugin that hooks the same code after this one and still calls this mod's hook, as
+  Vanilla Plus Skin does, causes no message; the log notes it.
 
-When single-pass lighting turns off, the plugin shows why in a message box at the main menu.
+When single-pass lighting turns off, the plugin shows why in a message box, except for New Vegas
+Reloaded and its forks, which are only logged.
 `logs/SinglePassLighting.log` lists every patch and check.
 
 ## Debug view
@@ -55,8 +59,7 @@ start the game:
   its base texture, its normal map, its vertex colour, its ambient light, its lighting without textures, its fog
   amount, then off.
   Other geometry draws as usual. The mode shows in the corner.
-- **F8** switches single-pass lighting off and on for geometry loaded from then on: load a save or travel after
-  it to compare with stock.
+- **F8** switches what is on screen between single-pass and stock lighting, without a reload.
 - **F11** writes every draw of the next frame to `logs/SinglePassLighting.log`: for single-pass lighting draws
   the pass, the object's name and distance, the shader constants, textures and alpha state.
 - **F4** turns the register audit on and off: while on, every draw logs the constant registers its shaders read
@@ -95,4 +98,4 @@ GPL-3.0, see `LICENSE`. The shaders in `shaders/Loose` are built from Fallout: N
 ## Release
 
 Bump `VERSION` on `main` and add a matching `## <version>` section to `CHANGELOG.md`. The release workflow builds
-the DLL, packages it with `shaders/Loose` and the ini, and publishes the GitHub release `v<version>`.
+the DLL, packages it with `shaders/Loose`, and publishes the GitHub release `v<version>`.
