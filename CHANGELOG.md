@@ -3,6 +3,10 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.6
+
+- Fixed VATS only letting you target the eyes of actors wearing the Raider Wastehound helmet.
+
 ## 1.5
 
 - Fixed the red goggles of the NCR Ranger helmet turning white from far away: the distant glow shader now keeps the glow's colour too.

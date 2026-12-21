@@ -100,6 +100,9 @@ bool PatchSkinnedColorDeclaration();
 // buffer with colour when the data has colours or flag 37 (+0x24 0x20) is set: with the flag and no colours the
 // caster binds a declaration without colour over a buffer with it. Makes the caster test both, as GetShaderDecl.
 bool PatchShadowCasterColorTest();
+// The same for the VATS silhouette passes 0x1D3-0x1D6: a skinned, alpha-tested helmet with the flag and no colours
+// sampled its alpha at the colour bytes of the buffer, and VATS saw the head as occluded.
+bool PatchSilhouetteColorTest();
 
 // Lighting30 sets its pass's light 0 up as the directional light, with the HDR sun scale, whatever the light is. The
 // eye environment map pass (0x1C3) takes the property's first light, often a point light, and its reflection came out
@@ -114,7 +117,7 @@ const char* ChangedSite();
 // A patch made above that another plugin has since replaced. now: what is there instead, a vtable entry's or a
 // call's target (code is true; 0 if the call is gone), or the patched value. essential: converted geometry needs it
 // (the Lighting30 GetRenderPasses entry, the light cap, the c3 upload, the fog mode gate, the skinned colour
-// declarations, the shadow caster colour test); the others only cost conversion or speed when lost.
+// declarations, the shadow caster and VATS silhouette colour tests); the others only cost conversion or speed when lost.
 struct ReplacedPatch {
     const char* name;
     uintptr_t at;

@@ -81,6 +81,9 @@ constexpr uintptr_t kSkinnedColorCloakDeclaration = 0x00C0B5BE;
 // Lighting30ShaderProperty::GetRenderPasses, depth map (shadow caster) passes: mov edx, [geometry+0xB8]; cmp
 // [edx+0x28], 0 picks 0x1C9/0x1CB (colour declaration) by colour data alone.
 constexpr uintptr_t kShadowCasterColorTest = 0x00BB47E3;
+// The same for the VATS silhouette passes (render mode 8): mov edx, [ebp+0xB8]; xor bl, bl; cmp [edx+0x28], 0; jz;
+// mov bl, 1 picks 0x1D4/0x1D6 (colour declaration) by colour data alone.
+constexpr uintptr_t kSilhouetteColorTest = 0x00BB4910;
 // Lighting30Shader::SetupGeometryConstants_Lights: call SetDirectionalLight3x for the pass's light 0, whatever the
 // light is. BSShaderLightingProperty::SetLight (0x00B71360) sends Lighting30 point and spot lights (ShadowSceneLight
 // +0xF4) to SetPointLight3x instead.

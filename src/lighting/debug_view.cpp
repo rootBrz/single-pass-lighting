@@ -5,6 +5,9 @@
 // - A mode (F10) swaps those draws' pixel shader for shaders/debug_view.hlsl, which shows one of its inputs.
 // - A frame log (F11) writes every draw of one frame to the log: Lighting30 ones with their constants, textures
 //   alpha state and vertex layout, others with their pass.
+// - VATS draws its target actor through FOVATSEffectManager::DrawTargetToTexture (0x00800F30). The limb
+//   visibility queries (queryMode 1) log one line per draw (pass, shader, alpha state, samples passed), the first 80
+//   of each VATS use. A frame log (F11) inside VATS dumps every draw of the target in full.
 #include "lighting/debug_view.hpp"
 
 #ifdef SPL_DEBUG
@@ -86,6 +89,9 @@ void* gDeclarationCaller; // the game code that set the bound vertex declaration
 IDirect3DPixelShader9* gDebugShader;
 IDirect3DQuery9* gCentreQuery; // occlusion query of the frame log's screen centre test
 volatile int gMode;
+volatile int gVatsDraws;      // DrawTargetToTexture calls this frame
+volatile bool gInVatsTarget;  // inside one, with a frame log running
+volatile bool gInVatsQuery;   // inside a limb query draw whose draws are being logged
 enum class Dump { kIdle, kArmed, kDumping };
 volatile Dump gDump;
 
@@ -480,6 +486,29 @@ template <typename DrawCall> DWORD CentreSamples(IDirect3DDevice9* device, DrawC
     return samples;
 }
 
+// One line per draw inside a VATS limb query: what was drawn, how it was set up, and how many samples it passed.
+void LogQueryDraw(IDirect3DDevice9* device, const uint8_t* pass, IDirect3DPixelShader9* ps,
+                  IDirect3DVertexShader9* vs, DWORD samples) {
+    const uint8_t* geometry = pass ? game::PassGeometry(pass) : nullptr;
+    const char* name = geometry ? game::GeometryName(geometry) : nullptr;
+    float c[4][4] = {};
+    device->GetPixelShaderConstantF(0, &c[0][0], 4);
+    DWORD s[10] = {};
+    static const D3DRENDERSTATETYPE states[] = {D3DRS_ALPHATESTENABLE, D3DRS_ALPHAREF, D3DRS_ALPHAFUNC,
+                                                D3DRS_COLORWRITEENABLE, D3DRS_ZENABLE, D3DRS_ZWRITEENABLE,
+                                                D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_ALPHABLENDENABLE,
+                                                D3DRS_STENCILENABLE};
+    for (int i = 0; i < 10; ++i)
+        device->GetRenderState(states[i], &s[i]);
+    Log("VQ pass=%X '%s' skinned=%u ps=%X v%X vs=%X v%X samples=%u at=%u ref=%u af=%u cw=%X z=%u zw=%u zf=%u cull=%u "
+        "ab=%u st=%u", pass ? game::PassType(pass) : 0, name ? name : "",
+        geometry ? game::GeometryIsSkinned(geometry) : 0, reinterpret_cast<uintptr_t>(ps), Version(ps) & 0xFFFF,
+        reinterpret_cast<uintptr_t>(vs), Version(vs) & 0xFFFF, samples, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+        s[8], s[9]);
+    LogVector("c3", c[3]);
+    Log("\n");
+}
+
 template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVertex, DrawCall draw) {
     IDirect3DPixelShader9* ps = nullptr;
     IDirect3DVertexShader9* vs = nullptr;
@@ -497,7 +526,14 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
         if (const DWORD samples = pass ? CentreSamples(device, draw) : 0)
             Log("CENTRE %u samples: ", samples);
         LogDraw(device, pass, ps, vs, lighting30, firstVertex);
+        if (gInVatsTarget) {
+            LogRefraction(device, ps, vs);
+            Log("\n");
+        }
     }
+    const bool queryLog = gInVatsQuery && (gCentreQuery || SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &gCentreQuery)));
+    if (queryLog)
+        gCentreQuery->Issue(D3DISSUE_BEGIN); // around the real draw: an extra draw would change the game's own count
     HRESULT result;
     if (gMode && lighting30) {
         const Mode& mode = kModes[gMode];
@@ -516,6 +552,13 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
     } else {
         result = draw();
     }
+    if (queryLog) {
+        gCentreQuery->Issue(D3DISSUE_END);
+        DWORD samples = 0;
+        while (gCentreQuery->GetData(&samples, sizeof(samples), D3DGETDATA_FLUSH) == S_FALSE) {
+        }
+        LogQueryDraw(device, pass, ps, vs, samples);
+    }
     if (ps)
         ps->Release();
     if (vs)
@@ -524,14 +567,14 @@ template <typename DrawCall> HRESULT Draw(IDirect3DDevice9* device, UINT firstVe
 }
 
 HRESULT __stdcall DrawPrimitive(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, UINT start, UINT count) {
-    if (!gMode && gDump != Dump::kDumping && !AuditOn())
+    if (!gMode && gDump != Dump::kDumping && !gInVatsQuery && !AuditOn())
         return gDrawPrimitive(device, type, start, count);
     return Draw(device, start, [&] { return gDrawPrimitive(device, type, start, count); });
 }
 
 HRESULT __stdcall DrawIndexed(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT baseVertex, UINT minIndex,
                               UINT vertices, UINT start, UINT count) {
-    if (!gMode && gDump != Dump::kDumping && !AuditOn())
+    if (!gMode && gDump != Dump::kDumping && !gInVatsQuery && !AuditOn())
         return gDrawIndexed(device, type, baseVertex, minIndex, vertices, start, count);
     return Draw(device, baseVertex + minIndex,
                 [&] { return gDrawIndexed(device, type, baseVertex, minIndex, vertices, start, count); });
@@ -541,6 +584,55 @@ HRESULT __stdcall SetDeclaration(IDirect3DDevice9* device, IDirect3DVertexDeclar
     if (gDump == Dump::kDumping)
         gDeclarationCaller = __builtin_return_address(0);
     return gSetDeclaration(device, declaration);
+}
+
+// DrawTargetToTexture(this, target, queryType, queryMode, drawMode, clearMode, stopRenderTarget), thiscall.
+constexpr uintptr_t kVatsDrawTarget = 0x00800F30;
+constexpr uintptr_t kVatsDrawCalls[] = {0x008741AF, 0x00874A61, 0x00874A82, 0x00874B0B, 0x00874B36};
+
+void __fastcall VatsDrawTarget(void* self, void*, void* target, int queryType, int queryMode, int drawMode,
+                               int clearMode, int stop) {
+    ++gVatsDraws;
+    // The limb visibility queries (queryMode 1) pick which body parts VATS lets you target. Each one isolates one part,
+    // so a frame holds one part: log every query draw, compactly, for the first 80 of each VATS use (a gap of 5 s
+    // starts a new one, 4 at most).
+    static int sessions, budget;
+    static DWORD last;
+    bool querying = false;
+    if (queryMode) {
+        const DWORD now = GetTickCount();
+        if (now - last > 5000 && sessions < 4) {
+            ++sessions;
+            budget = 80;
+            Log("VATS limb queries, use %d\n", sessions);
+        }
+        last = now;
+        if (budget > 0) {
+            --budget;
+            querying = true;
+            Log("VQ begin type=%d mode=%d draw=%d clear=%d from %X\n", queryType, queryMode, drawMode, clearMode,
+                reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+        }
+    }
+    gInVatsQuery = querying;
+    gInVatsTarget = gDump == Dump::kDumping;
+    reinterpret_cast<void(__thiscall*)(void*, void*, int, int, int, int, int)>(kVatsDrawTarget)(
+        self, target, queryType, queryMode, drawMode, clearMode, stop);
+    gInVatsQuery = gInVatsTarget = false;
+    if (querying)
+        Log("VQ end\n");
+}
+
+void InstallVatsHook() {
+    for (uintptr_t call : kVatsDrawCalls) {
+        const auto* code = reinterpret_cast<const uint8_t*>(call);
+        const uintptr_t target = call + 5 + *reinterpret_cast<const int32_t*>(code + 1);
+        if (code[0] != 0xE8 || target != kVatsDrawTarget) {
+            Log("Debug view: VATS draw call %X not as expected\n", call);
+            continue;
+        }
+        HookUtils::WriteRelCall(call, &VatsDrawTarget);
+    }
 }
 
 // False until the renderer has a device.
@@ -570,7 +662,8 @@ bool Install() {
     HookUtils::SafeWrite32(reinterpret_cast<uintptr_t>(&vtable[82]), reinterpret_cast<uint32_t>(&DrawIndexed));
     HookUtils::SafeWrite32(reinterpret_cast<uintptr_t>(&vtable[87]), reinterpret_cast<uint32_t>(&SetDeclaration));
     AuditInstall(vtable);
-    Log("Debug view: device %X hooked. F4 audits registers, F10 cycles the view of Lighting30 draws, F11 logs the next frame\n",
+    InstallVatsHook();
+    Log("Debug view: device %X hooked. F4 audits registers, F10 cycles the view of Lighting30 draws, F11 logs the next frame, VATS limb queries log themselves\n",
         reinterpret_cast<uintptr_t>(device));
     return true;
 }
@@ -594,9 +687,12 @@ void DebugViewFrame() {
     if (!gEnabled || (!gInstalled && !Install()))
         return;
     // A frame log spans one MainGameLoop to the next: one frame's draws.
+    const int vatsDraws = gVatsDraws;
+    gVatsDraws = 0;
+
     if (gDump == Dump::kDumping) {
         gDump = Dump::kIdle;
-        Log("Frame log end\n");
+        Log("Frame log end, %d VATS target draws in the frame before it\n", vatsDraws);
         game::ShowCornerMessage("Single Pass Lighting: frame logged");
     } else if (gDump == Dump::kArmed) {
         const float* eye = game::EyePosition();
@@ -606,6 +702,7 @@ void DebugViewFrame() {
         gDump = Dump::kDumping;
     }
     static bool f4, f8, f10, f11;
+
     if (Pressed(VK_F8, f8) && !gOptimizeLocked) {
         gOptimize = !gOptimize;
         Log("Debug view: single-pass lighting %s\n", gOptimize ? "on" : "off");

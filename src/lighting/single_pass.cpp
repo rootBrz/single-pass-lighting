@@ -79,6 +79,10 @@ bool InstallSinglePass() {
         Log("Skipped single-pass lighting: Lighting30 shadow caster colour test already changed\n");
         return false;
     }
+    if (!game::PatchSilhouetteColorTest()) {
+        Log("Skipped single-pass lighting: Lighting30 VATS silhouette colour test already changed\n");
+        return false;
+    }
     // Converted eyes reflected a point light at the HDR sun scale.
     if (!game::HookLight0Setup()) {
         Log("Skipped single-pass lighting: Lighting30 light 0 setup call already changed\n");

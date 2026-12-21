@@ -62,6 +62,9 @@ constexpr uint8_t kStockCloakPassDeclaration[12] = {0x8B, 0x81, 0x8C, 0x00, 0x00
 // mov edx, [ebp+0xB8]; cmp [edx+0x28], 0; push 1; mov ecx, esi; je
 constexpr uint8_t kStockCasterColorTest[16] = {0x8B, 0x95, 0xB8, 0x00, 0x00, 0x00, 0x83, 0x7A,
                                                0x28, 0x00, 0x6A, 0x01, 0x8B, 0xCE, 0x74, 0x52};
+// mov edx, [ebp+0xB8]; xor bl, bl; cmp [edx+0x28], 0; jz +2; mov bl, 1
+constexpr uint8_t kStockSilhouetteColorTest[16] = {0x8B, 0x95, 0xB8, 0x00, 0x00, 0x00, 0x32, 0xDB,
+                                                   0x83, 0x7A, 0x28, 0x00, 0x74, 0x02, 0xB3, 0x01};
 
 } // namespace
 
@@ -295,6 +298,21 @@ __attribute__((naked)) void CasterColorTest() {
         "ret");
 }
 
+// Replaces mov edx, [ebp+0xB8]; xor bl, bl; cmp [edx+0x28], 0; jz; mov bl, 1 (ebp the geometry, esi the property): bl
+// is 1 when the data has colours or flag 37 is set.
+__attribute__((naked)) void SilhouetteColorTest() {
+    asm("movl 0xB8(%ebp), %edx\n\t"
+        "xorb %bl, %bl\n\t"
+        "cmpl $0, 0x28(%edx)\n\t"
+        "jne 1f\n\t"
+        "testb $0x20, 0x24(%esi)\n\t"
+        "jz 2f\n"
+        "1:\n\t"
+        "movb $1, %bl\n"
+        "2:\n\t"
+        "ret");
+}
+
 // SetLight's Lighting30 branch: ShadowSceneLight +0xF4 marks a point or spot light. A null light is the default.
 void __cdecl SetLight0(uint32_t index, const uint8_t* light, float fade) {
     using SetupFn = void(__cdecl*)(uint32_t, const uint8_t*, float);
@@ -324,6 +342,17 @@ bool PatchShadowCasterColorTest() {
     return true;
 }
 
+bool PatchSilhouetteColorTest() {
+    constexpr uint8_t kNops[11] = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    if (!Holds(addr::kSilhouetteColorTest, kStockSilhouetteColorTest))
+        return false;
+    HookUtils::WriteRelCall(addr::kSilhouetteColorTest, reinterpret_cast<uintptr_t>(&SilhouetteColorTest));
+    HookUtils::SafeWriteBuf(addr::kSilhouetteColorTest + 5, kNops, sizeof(kNops));
+    Remember("Lighting30 VATS silhouette colour test", addr::kSilhouetteColorTest,
+             reinterpret_cast<uintptr_t>(&SilhouetteColorTest), PatchKind::kCall, true);
+    return true;
+}
+
 void SetLightCap(uint32_t lights) {
     HookUtils::SafeWrite32(addr::kLightCap, lights);
 }
@@ -343,6 +372,8 @@ const char* ChangedSite() {
         return "Lighting30 skinned vertex colour declaration code";
     if (!Holds(addr::kShadowCasterColorTest, kStockCasterColorTest))
         return "Lighting30 shadow caster colour test";
+    if (!Holds(addr::kSilhouetteColorTest, kStockSilhouetteColorTest))
+        return "Lighting30 VATS silhouette colour test";
     if (!IsCallTo(addr::kLight0Call, addr::kSetDirectionalLight3x))
         return "Lighting30 light 0 setup call";
     if (!Holds(addr::kPassRowDefault, kStockPassRow))
