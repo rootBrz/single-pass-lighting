@@ -10,6 +10,15 @@ namespace game {
 // false before the renderer and the scene exist.
 bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights);
 
+// What the game chose at startup, after checking the ini settings against the card.
+struct GraphicsSettings {
+    uint32_t width, height;
+    uint32_t samples; // MSAA; below 2 is off
+    bool transparencyMsaa, hdr, bloom;
+    int shaderPackage;
+};
+GraphicsSettings ReadGraphicsSettings();
+
 void* D3DDevice();               // the renderer's IDirect3DDevice9, null before the renderer exists
 const uint8_t* CurrentPass();    // the render pass being drawn (scene.hpp), or the last one drawn
 const float* EyePosition();      // camera world position: x, y, z

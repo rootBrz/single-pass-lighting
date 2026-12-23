@@ -3,6 +3,13 @@
 Each release needs a `## <version>` section here matching `VERSION`. The release workflow publishes that section as
 the GitHub release notes and fails if it is missing.
 
+## 1.8
+
+- Fixed a likely cause of weapons and armor turning purple on Windows without DXVK: Direct3D 9 rejected the two reflection shaders.
+- The main lighting shaders are shorter and fit the length every Direct3D 9 graphics card must support. Shiny surfaces now draw up to 17 point lights at once instead of 19.
+- If the graphics driver rejects one of this mod's shaders, single-pass lighting turns off with a message instead of drawing broken surfaces.
+- The log now lists the graphics card, driver, DXVK, resolution, MSAA, HDR and shader package, to help with bug reports.
+
 ## 1.7
 
 - Fixed shiny surfaces looking too bright.

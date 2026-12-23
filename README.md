@@ -48,7 +48,8 @@ Install the archive from [Releases](../../releases) with a mod manager, or extra
 
 When single-pass lighting turns off, the plugin shows why in a message box, except for New Vegas
 Reloaded and its forks, which are only logged.
-`logs/SinglePassLighting.log` lists every patch and check.
+`logs/SinglePassLighting.log` lists every patch and check, the graphics card, whether DXVK is in use, and
+the resolution, MSAA, HDR and shader package.
 
 ## Debug view
 

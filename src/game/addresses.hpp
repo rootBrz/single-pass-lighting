@@ -14,6 +14,14 @@ constexpr uintptr_t kLightCap = 0x011AE60C;          // lights per Lighting30 pa
 constexpr uintptr_t kCurrentPass = 0x011F91E0;       // render pass being drawn, set by BSBatchRenderer::RenderPassImmediately (0x00B994F0)
 constexpr uintptr_t kEyePosition = 0x011FA2A0;       // camera world position (float x, y, z)
 
+// Set by Renderer::Init (0x004DA670), which writes the same values to RendererInfo.txt
+constexpr uintptr_t kScreenWidth = 0x0118947C;       // uint32
+constexpr uintptr_t kScreenHeight = 0x01189480;      // uint32
+constexpr uintptr_t kFrameBufferMode = 0x011C70CC;   // uint32: 2, 4 or 8 samples; 0 or 1 (lockable) without MSAA
+constexpr uintptr_t kTransparencyMsaa = 0x011F9421;  // bool
+constexpr uintptr_t kHdr = 0x011F941E;               // bool
+constexpr uintptr_t kBloom = 0x011F9422;             // bool, only without HDR
+
 constexpr uintptr_t kPlayer = 0x011DEA3C;            // PlayerCharacter*
 constexpr uintptr_t kShaderPool = 0x011F6238;        // the pool render passes come from
 
@@ -21,6 +29,7 @@ constexpr uintptr_t kShaderPool = 0x011F6238;        // the pool render passes c
 constexpr uintptr_t kGameAllocate = 0x00AA13E0;        // void* __cdecl (size)
 constexpr uintptr_t kLighting30Construct = 0x00BB4540; // __thiscall (BSShaderPPLightingProperty*)
 constexpr uintptr_t kGetShader = 0x00B55560;           // BSShader* __cdecl BSShaderManager::GetShader (shader index)
+constexpr uintptr_t kShaderPackage = 0x00B7FAF0;       // int __cdecl (): number of the shaderpackage file in use
 constexpr uintptr_t kClearRenderPass = 0x00BA8CD0;     // void __thiscall RenderPass: frees its light list
 constexpr uintptr_t kPoolFree = 0x00AA4060;            // void __thiscall (memory)
 constexpr uintptr_t kGetGeometryProperty = 0x00A59D30; // NiProperty* __thiscall NiAVObject (type)

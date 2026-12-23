@@ -15,6 +15,13 @@ bool FrameAndSceneLights(uint32_t& frame, const uint8_t*& lights) {
     return true;
 }
 
+GraphicsSettings ReadGraphicsSettings() {
+    return {ReadAt<uint32_t>(addr::kScreenWidth),     ReadAt<uint32_t>(addr::kScreenHeight),
+            ReadAt<uint32_t>(addr::kFrameBufferMode), ReadAt<bool>(addr::kTransparencyMsaa),
+            ReadAt<bool>(addr::kHdr),                 ReadAt<bool>(addr::kBloom),
+            reinterpret_cast<int(__cdecl*)()>(addr::kShaderPackage)()};
+}
+
 void* D3DDevice() {
     const auto* renderer = ReadAt<const uint8_t*>(addr::kRenderer);
     return renderer ? Read<void*>(renderer, 0x288) : nullptr;

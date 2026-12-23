@@ -26,6 +26,7 @@
 #include "lighting/sort_skip.hpp"
 #include "lighting/switch.hpp"
 #include "nvse/PluginAPI.h"
+#include "support/graphics.hpp"
 #include "support/log.hpp"
 #include "support/modules.hpp"
 
@@ -162,6 +163,13 @@ void RequireOwnShaders() {
     Notify(text);
 }
 
+void LogSettings() {
+    const game::GraphicsSettings now = game::ReadGraphicsSettings();
+    Log("Game settings: %ux%u, MSAA %ux, transparency MSAA %s, HDR %s, bloom %s, shader package %03d\n", now.width,
+        now.height, now.samples < 2 ? 0 : now.samples, now.transparencyMsaa ? "on" : "off", now.hdr ? "on" : "off",
+        now.bloom ? "on" : "off", now.shaderPackage);
+}
+
 // A driver may refuse a shader, such as one with more instructions than it supports; surfaces would then draw without it.
 // Before any world geometry loads, so nothing has been converted yet.
 void RequireAcceptedShaders() {
@@ -192,6 +200,9 @@ void OnMessage(NVSEMessagingInterface::Message* msg) {
         if (!gPatchesChecked) { // not in DeferredInit: another plugin may patch in its own handler, after this one's
             gPatchesChecked = true;
             CheckPatches();
+            if (void* device = game::D3DDevice())
+                LogGraphics(device);
+            LogSettings();
             RequireAcceptedShaders();
             Log("Patches checked at the main menu: single-pass lighting %s\n", gOptimize ? "on" : "off");
         }
