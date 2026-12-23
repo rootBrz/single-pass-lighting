@@ -40,6 +40,7 @@ Install the archive from [Releases](../../releases) with a mod manager, or extra
   off.
 - **Other shader mods:** a mod that replaces one of this mod's shaders turns single-pass lighting off. So do shaders
   left over from another version of this mod.
+- **Graphics drivers:** if the driver rejects one of this mod's shaders, single-pass lighting turns off.
 - **Other NVSE plugins:** if another plugin changes code this one needs, single-pass lighting turns off, and the
   message names that plugin's DLL when it can be found. If only a small part is lost, the mod stays on and the
   message says which part. A plugin that hooks the same code after this one and still calls this mod's hook, as
@@ -75,6 +76,9 @@ Delete the file to turn it off.
 - `shaders/build.sh <shaderpackage017.sdp> <32-bit d3dcompiler_43.dll>` rebuilds the shaders into
   `shaders/Loose`. It needs wine, `i686-w64-mingw32-gcc` and python3 with numpy. The scripts in
   `tools/shaders/` convert the stock shaders and check, in an emulator, that the output matches stock.
+- Both scripts stop at a shader that breaks a Direct3D 9 rule (`tools/shaders/limits.py` lists the rules and
+  `tests/limits.py` tests them). DXVK and wine accept such shaders, Windows rejects them, so a shader that works
+  under DXVK is not proof. Run `limits.py` after every change to shader assembly.
 - `tests/*.sh` run the header-only parts of `src/` against fake game objects under wine.
 
 Source layout: `src/game/` wraps the engine (addresses, layouts, hooks), `src/lighting/` holds the plugin's

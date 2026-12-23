@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // Every shipped Lighting30 pixel shader reads the default light and at most 3 point lights (constants
-// c20-c28); the rebuilt ones (shaders/lighting30.hlsl) read 19, the most a pass holds (DAT_011AE60C = 20).
+// c20-c28); the rebuilt ones (shaders/lighting30.hlsl) read 19, the most a pass holds (DAT_011AE60C = 20),
+// or 17 with specular.
 // GetRenderPasses puts all of a property's active lights into its one main pass in list order, so a mesh with
 // more lights keeps whichever come first and drops the rest; stock ShadowLightShader draws extra passes
 // instead. Ordering the lights after the default light by their estimated contribution to the geometry keeps

@@ -16,6 +16,7 @@
 
 #include "game/addresses.hpp"
 #include "game/interface.hpp"
+#include "game/renderer.hpp"
 #include "game/shaders.hpp"
 #include "lighting/debug_view.hpp"
 #include "lighting/light_cap.hpp"
@@ -161,6 +162,24 @@ void RequireOwnShaders() {
     Notify(text);
 }
 
+// A driver may refuse a shader, such as one with more instructions than it supports; surfaces would then draw without it.
+// Before any world geometry loads, so nothing has been converted yet.
+void RequireAcceptedShaders() {
+    void* device = game::D3DDevice();
+    if (!gOptimize || !device)
+        return;
+    const char* rejected = lighting::FindRejectedShader(device);
+    if (!rejected)
+        return;
+    TurnOff();
+    char text[1024];
+    wsprintfA(text,
+              "The graphics driver rejected Single Pass Lighting's shader %s. The game uses its stock lighting. Please "
+              "report this with logs\\SinglePassLighting.log.",
+              rejected);
+    Notify(text);
+}
+
 void OnMessage(NVSEMessagingInterface::Message* msg) {
     switch (msg->type) {
     case NVSEMessagingInterface::kMessage_DeferredInit: // every plugin has loaded and patched by now
@@ -173,6 +192,7 @@ void OnMessage(NVSEMessagingInterface::Message* msg) {
         if (!gPatchesChecked) { // not in DeferredInit: another plugin may patch in its own handler, after this one's
             gPatchesChecked = true;
             CheckPatches();
+            RequireAcceptedShaders();
             Log("Patches checked at the main menu: single-pass lighting %s\n", gOptimize ? "on" : "off");
         }
         lighting::DebugViewFrame();

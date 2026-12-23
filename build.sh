@@ -30,6 +30,9 @@ elif [[ $# -gt 0 ]]; then
   exit 1
 fi
 
+# Before anything is packed: a shader that breaks a Direct3D 9 rule, which DXVK and Wine would not show.
+python3 "${root}/tools/shaders/limits.py" "${root}"/shaders/Loose/*
+
 mapfile -t sources < <(find "${root}/src" -name '*.cpp' | sort)
 
 mkdir -p "${root}/build"

@@ -5,8 +5,12 @@
 // and stock shadow receivers put actor shadows on the wrong side under LOD Flicker Fix.
 #include "lighting/shader_files.hpp"
 
+#include <d3d9.h>
+
 #include <cstdint>
 #include <cstring>
+
+#include "support/log.hpp"
 
 namespace lighting {
 
@@ -50,6 +54,37 @@ const char* FindForeignShader() {
             }
     }
     return foreign;
+}
+
+const char* FindRejectedShader(void* d3dDevice) {
+    auto* device = static_cast<IDirect3DDevice9*>(d3dDevice);
+    const char* rejected = nullptr;
+    for (const char* name : kFiles) {
+        static DWORD code[8192]; // the largest shader is about 2000
+        char path[64];
+        wsprintfA(path, "Data\\Shaders\\Loose\\%s", name);
+        HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        DWORD read = 0;
+        if (file != INVALID_HANDLE_VALUE) {
+            ReadFile(file, code, sizeof(code), &read, nullptr);
+            CloseHandle(file);
+        }
+        HRESULT result = E_FAIL; // a cut-off file: Direct3D would read past its end
+        if (read >= 8 && read % 4 == 0 && code[read / 4 - 1] == 0x0000FFFF) {
+            IUnknown* shader = nullptr;
+            result = code[0] >> 16 == 0xFFFF
+                         ? device->CreatePixelShader(code, reinterpret_cast<IDirect3DPixelShader9**>(&shader))
+                         : device->CreateVertexShader(code, reinterpret_cast<IDirect3DVertexShader9**>(&shader));
+            if (shader)
+                shader->Release();
+        }
+        if (FAILED(result)) {
+            Log("Shader %s rejected: 0x%08X\n", name, static_cast<unsigned>(result));
+            if (!rejected)
+                rejected = name;
+        }
+    }
+    return rejected;
 }
 
 } // namespace lighting

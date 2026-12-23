@@ -84,6 +84,7 @@ cp "${root}/shaders/debug_view.hlsl" "${work}/debug_view.hlsl"
 cp "${work}/debug_view.pso" "${root}/shaders/debug_view.pso"
 # Marks every shader as this plugin's, so it can tell when another mod's replaces one (tools/shaders/mark.py).
 python3 "${tools}/mark.py" "${work}"/Loose/*
+python3 "${tools}/limits.py" "${work}"/Loose/*
 rm -rf "${root}/shaders/Loose"
 cp -r "${work}/Loose" "${root}/shaders/Loose"
 echo "built: ${root}/shaders/Loose"

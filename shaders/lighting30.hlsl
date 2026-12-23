@@ -1,4 +1,4 @@
-// Lighting30 (single-pass) object pixel shaders with up to 19 point lights, rebuilt from the shipped
+// Lighting30 (single-pass) object pixel shaders with up to 19 point lights (17 with specular), rebuilt from the shipped
 // SM3000/SM3001/SM3010/SM3011 bytecode (ps_2_x). Those read at most 3 point lights: ps_2_x has 32 constants
 // and no relative addressing, so they pick each light through compare chains. Built as ps_3_0 with a loop:
 //   SM3000: no defines            diffuse
@@ -14,7 +14,13 @@
 // Copyright (C) 2026 Single Pass Lighting contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
+// Direct3D 9 promises 512 instruction slots for ps_3_0 and leaves more to the driver (tools/shaders/limits.py checks it):
+// 17 lights are the most that fit with specular. ShaderLights in src/lighting/light_cap.cpp holds the same numbers.
+#if defined(SPECULAR)
+#define MAX_POINT_LIGHTS 17
+#else
 #define MAX_POINT_LIGHTS 19
+#endif
 
 // NAN_DEBUG (debug builds only): every normalize of a zero vector and every pow(0, y <= 0) that a GPU may turn into a
 // NaN is flagged, and the pixel draws pure white, as a driver that lets NaN through to the screen would show it.
@@ -105,37 +111,51 @@ float4 main(Input input) : COLOR0 {
 #if defined(SPECULAR)
     float3 specular = defaultOn ? LimitSpecular(LightSpecular(DefaultLightColor.rgb * Toggles.w, defaultDir, viewDir,
                                                               n, normalMap.a)) : 0;
-    float3 group = 0;
 #endif
 
-    // Unrolled, each light in its own branch: fxc compiles a dynamically indexed constant array into a compare
-    // chain over all of it (it never uses aL addressing in pixel shaders), and flattens a break.
-    [unroll] for (int i = 0; i < MAX_POINT_LIGHTS; ++i) [branch] if (i < Toggles.y) {
-        float3 color = PointLights[2 * i].rgb;
-        float4 light = PointLights[2 * i + 1];
-        float3 toLight = light.xyz - input.position;
-        float distance = sqrt(dot(toLight, toLight));
-        // Out of range the attenuation below is 0, so the term adds nothing: skip its normalize and pow.
-        // Most of a large mesh lies outside most of its lights, and neighbouring pixels skip together.
-        [branch] if (distance < light.w) {
-            float attenuation = saturate(distance / light.w);
-            attenuation = 1 - attenuation * attenuation;
-            float3 dir = Norm(mul(toTangent, toLight));
-            diffuse += color * max(saturate(dot(n, dir)) * attenuation, 0);
-#if defined(SPECULAR)
-            group += LightSpecular(color * attenuation, dir, viewDir, n, normalMap.a);
+    // Three lights at a time, a component each, which takes far fewer instruction slots than one by one. Unrolled, a
+    // branch per three: fxc compiles a dynamically indexed constant array into a compare chain over all of it (it
+    // never uses aL addressing in pixel shaders), and flattens a break.
+    [unroll] for (int i = 0; i < MAX_POINT_LIGHTS; i += 3) [branch] if (i < Toggles.y) {
+        float3 color[3];
+        float3 distance2 = 1, radius = 1; // object space
+        float3 length2 = 1, facing = 0, viewing = 0; // tangent space, whose axes need not be perpendicular
+        [unroll] for (int k = 0; k < 3; ++k) {
+            color[k] = 0;
+            if (i + k < MAX_POINT_LIGHTS) {
+                float4 light = PointLights[2 * (i + k) + 1];
+                float3 toLight = light.xyz - input.position;
+                float3 dir = mul(toTangent, toLight);
+                distance2[k] = dot(toLight, toLight);
+                radius[k] = light.w;
+                length2[k] = dot(dir, dir);
+                facing[k] = dot(n, dir);
+                viewing[k] = dot(viewDir, dir);
+                color[k] = PointLights[2 * (i + k)].rgb;
+            }
+        }
+#ifdef NAN_DEBUG
+        gBad += any(length2 < 1e-30);
 #endif
-        }
+        float3 scale = rsqrt(length2);
+        facing *= scale;
+        float3 inverse = 1 / radius;
+        float3 attenuation = saturate(1 - distance2 * inverse * inverse) * (float3(i, i + 1, i + 2) < Toggles.y);
+        float3 lambert = saturate(facing) * attenuation;
+        diffuse += lambert.x * color[0] + lambert.y * color[1] + lambert.z * color[2];
 #if defined(SPECULAR)
-        if (i % 3 == 2) {
-            specular += LimitSpecular(group);
-            group = 0;
-        }
+        // LightSpecular for three lights. For unit vectors |view + light|^2 is 2 + 2 dot(view, light).
+        float3 half2 = 2 + 2 * viewing * scale;
+        float3 highlight = saturate((dot(n, viewDir) + facing) * rsqrt(half2));
+#ifdef NAN_DEBUG
+        gBad += any(half2 < 1e-30) + (any(highlight <= 0) && Toggles.z <= 0);
+#endif
+        float3 strength = normalMap.a * exp2(Toggles.z * log2(highlight));
+        float3 faded = saturate(facing > 0.2 ? strength : strength * saturate(facing + 0.5));
+        strength = (DefaultLightColor.w < 0 ? faded : strength) * attenuation;
+        specular += LimitSpecular(strength.x * color[0] + strength.y * color[1] + strength.z * color[2]);
 #endif
     }
-#if defined(SPECULAR)
-    specular += LimitSpecular(group);
-#endif
 
     float3 lit = diffuse + Ambient.rgb;
 #if defined(GLOW)

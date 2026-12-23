@@ -8,4 +8,8 @@ namespace lighting {
 // or overwriting it), or nullptr when every one is the plugin's.
 const char* FindForeignShader();
 
+// Creates each of them on the game's IDirect3DDevice9 and returns the first one the driver rejects, or nullptr. Logs
+// every rejection.
+const char* FindRejectedShader(void* device);
+
 } // namespace lighting

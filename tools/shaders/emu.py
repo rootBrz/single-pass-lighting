@@ -195,6 +195,8 @@ class Shader:
                 r = np.repeat((src[0][:, :3] * src[1][:, :3]).sum(1, keepdims=True), 4, 1)
             elif base == 'dp4':
                 r = np.repeat((src[0] * src[1]).sum(1, keepdims=True), 4, 1)
+            elif base == 'dp2add':
+                r = np.repeat((src[0][:, :2] * src[1][:, :2]).sum(1, keepdims=True) + scalar(src[2]), 4, 1)
             elif base == 'max':
                 r = np.maximum(src[0], src[1])
             elif base == 'min':

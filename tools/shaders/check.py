@@ -143,7 +143,7 @@ def specular_error(name, new, reference):
     def black_base(sampler, uv):
         return np.tile([0, 0, 0, 1.0], (N, 1)) if sampler == 0 else texture(sampler, uv)
 
-    for lights in (0, 1, 2, 3, 4, 5, 19):
+    for lights in (0, 1, 2, 3, 4, 5, 17):
         c = constants(lights)
         c[3] = [1, 0, 0, 0]
         c[20, 2] = rng.uniform(2, 8)

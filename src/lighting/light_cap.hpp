@@ -7,6 +7,7 @@
 namespace lighting {
 
 constexpr uint32_t kMaxLights = 20; // the default light + 19 point lights
+constexpr uint32_t kSpecularLights = 18; // + 17, all the specular shaders fit (shaders/lighting30.hlsl)
 
 bool InstallLightCap();
 // Sets the cap to 20 while gOptimize is on and to stock 5 while off, so every way of flipping the switch turns
